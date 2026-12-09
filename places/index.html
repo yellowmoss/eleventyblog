@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en-gb">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  
+  
+  <title>Places — Notes &amp; Photographs</title>
+
+  
+  <link rel="canonical" href="https://ssgvultan.pages.dev/places/" />
+
+  
+  
+  
+    <meta name="description" content="Places Places north to south (() =&gt; { const mapEl = document.getElementById(&quot;places-map&quot;); const latListEl = document.getElementById(&quot;places-lat-links&quot;); if (!m" />
+    <meta property="og:description" content="Places Places north to south (() =&gt; { const mapEl = document.getElementById(&quot;places-map&quot;); const latListEl = document.getElementById(&quot;places-lat-links&quot;); if (!m" />
+  
+  <meta property="og:title" content="Places" />
+  <meta property="og:url" content="https://ssgvultan.pages.dev/places/" />
+  <meta property="og:type" content="article" />
+
+  <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/glightbox/dist/css/glightbox.min.css" />
+  
+  
+  
+
+  
+  
+  
+  
+    
+  
+  
+  
+  <script type="application/ld+json">
+    {
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Places",
+  "url": "https://ssgvultan.pages.dev/places/",
+  "mainEntityOfPage": {
+    "@type": "WebPage",
+    "@id": "https://ssgvultan.pages.dev/places/"
+  },
+  "wordCount": 371,
+  "inLanguage": "en-gb",
+  "author": {
+    "@type": "Person",
+    "name": "Andrew",
+    "url": "https://ssgvultan.pages.dev/"
+  },
+  "publisher": {
+    "@type": "Organization",
+    "name": "Notes & Photographs",
+    "logo": {
+      "@type": "ImageObject",
+      "url": "https://ssgvultan.pages.dev/images/logo.png"
+    }
+  },
+  "description": "Places Places north to south (() => { const mapEl = document.getElementById(\"places-map\"); const latListEl = document.getElementById(\"places-lat-links\"); if (!mapEl) return; const placesIndex = ; const groupedPages = {\"wmb\":[{\"title\":\"Wimbledon Tennis Championship\",\"url\":\"/articles/tennis/\"}]}; const markers = []; const latEntries = []; for (const [rawId, pages] of Object.entries(groupedPages)) { const key = rawId.trim().toLowerCase(); const meta = placesIndex[key]; if (!meta || typeof meta.lat !== \"number\" || typeof meta.lon !== \"number\") continue; const placeName = meta.name || key; markers.push({ id: key, name: placeName, lat: meta.lat, lon: meta.lon, pages }); for (const p of pages) { latEntries.push({ lat: meta.lat, placeName, title: p.title, url: p.url }); } } latEntries.sort((a, b) => b.lat - a.lat); if (latListEl && latEntries.length) { latEntries.forEach((item, idx) => { if (idx > 0) latListEl.append(\" \"); const a = document.createElement(\"a\"); a.href = item.url; a.textContent = `${item.lat} ${item.placeName}`; latListEl.appendChild(a); }); } if (!markers.length) return; if (typeof maplibregl === \"undefined\") { mapEl.textContent = \"Map library did not load (check network, ad blockers, or Content-Security-Policy).\"; return; } try { const map = new maplibregl.Map({ container: \"places-map\", style: \"https://tiles.openfreemap.org/styles/positron\", scrollZoom: false }); map.addControl(new maplibregl.NavigationControl({ showCompass: false }), \"top-right\"); const bounds = new maplibregl.LngLatBounds(); for (const place of markers) { const lngLat = [place.lon, place.lat]; bounds.extend(lngLat); const popupBody = document.createElement(\"div\"); popupBody.className = \"place-popup-body\"; const titleEl = document.createElement(\"div\"); titleEl.className = \"popup-place-title\"; titleEl.textContent = place.name; popupBody.appendChild(titleEl); for (const p of place.pages || []) { const rowEl = document.createElement(\"div\"); rowEl.className = \"popup-link\"; const linkEl = document.createElement(\"a\"); linkEl.href = p.url; linkEl.textContent = p.title; rowEl.appendChild(linkEl); popupBody.appendChild(rowEl); } const popup = new maplibregl.Popup({ offset: 25 }).setDOMContent(popupBody); new maplibregl.Marker({ color: \"#E5853B\" }) .setLngLat(lngLat) .setPopup(popup) .addTo(map); } const focusMarkers = () => { map.resize(); if (bounds.isEmpty()) return; const sw = bounds.getSouthWest(); const ne = bounds.getNorthEast(); const samePoint = Math.abs(sw.lng - ne.lng) < 1e-6 && Math.abs(sw.lat - ne.lat) < 1e-6; if (samePoint) { map.jumpTo({ center: [sw.lng, sw.lat], zoom: 12 }); } else { map.fitBounds(bounds, { padding: { top: 45, right: 45, bottom: 85, left: 45 }, maxZoom: 13, duration: 0 }); } }; map.once(\"load\", () => { const applyWaterStyle = (patternName) => { const layers = map.getStyle()?.layers || []; for (const layer of layers) { if (layer.type === \"fill\" && (layer.id.toLowerCase().includes(\"water\") || layer[\"source-layer\"] === \"water\")) { if (patternName) { map.setPaintProperty(layer.id, \"fill-pattern\", patternName); } else { map.setPaintProperty(layer.id, \"fill-color\", \"#DCEFFA\"); } } } }; const img = new Image(64, 64); img.onload = () => { if (!map.hasImage(\"sea-pattern\")) map.addImage(\"sea-pattern\", img); applyWaterStyle(\"sea-pattern\"); focusMarkers(); }; img.onerror = () => { applyWaterStyle(null); focusMarkers(); }; img.src = \"/sea.svg\"; }); } catch (err) { mapEl.textContent = `Map error: ${err?.message || err}`; } })();"
+}
+  </script>
+
+
+</head>
+<body>
+  <header>
+    <nav aria-label="Primary">
+      
+        
+        <a href="/">home</a>
+      
+         | 
+        <a href="/articles/">articles</a>
+      
+         | 
+        <a href="/places/" aria-current="page">places</a>
+      
+    </nav>
+  </header>
+
+  <main>
+    
+      <h1>Places</h1>
+
+<div id="places-map" style="margin-bottom: 1.75rem;"></div>
+<section class="places-lat-index" aria-labelledby="places-lat-heading">
+  <h2 id="places-lat-heading">Places north to south</h2>
+  <div id="places-lat-links" class="places-lat-links"></div>
+</section>
+
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="" />
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
+<script>
+  (() => {
+    const mapEl = document.getElementById("places-map");
+    const latListEl = document.getElementById("places-lat-links");
+    if (!mapEl) return;
+
+    const placesIndex = ;
+    const groupedPages = {"wmb":[{"title":"Wimbledon Tennis Championship","url":"/articles/tennis/"}]};
+
+    const markers = [];
+    const latEntries = [];
+
+    for (const [rawId, pages] of Object.entries(groupedPages)) {
+      const key = rawId.trim().toLowerCase();
+      const meta = placesIndex[key];
+      if (!meta || typeof meta.lat !== "number" || typeof meta.lon !== "number") continue;
+
+      const placeName = meta.name || key;
+      markers.push({ id: key, name: placeName, lat: meta.lat, lon: meta.lon, pages });
+
+      for (const p of pages) {
+        latEntries.push({ lat: meta.lat, placeName, title: p.title, url: p.url });
+      }
+    }
+
+    latEntries.sort((a, b) => b.lat - a.lat);
+    if (latListEl && latEntries.length) {
+      latEntries.forEach((item, idx) => {
+        if (idx > 0) latListEl.append(" ");
+        const a = document.createElement("a");
+        a.href = item.url;
+        a.textContent = `${item.lat} ${item.placeName}`;
+        latListEl.appendChild(a);
+      });
+    }
+
+    if (!markers.length) return;
+    if (typeof maplibregl === "undefined") {
+      mapEl.textContent = "Map library did not load (check network, ad blockers, or Content-Security-Policy).";
+      return;
+    }
+
+    try {
+      const map = new maplibregl.Map({
+        container: "places-map",
+        style: "https://tiles.openfreemap.org/styles/positron",
+        scrollZoom: false
+      });
+      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+
+      const bounds = new maplibregl.LngLatBounds();
+      for (const place of markers) {
+        const lngLat = [place.lon, place.lat];
+        bounds.extend(lngLat);
+
+        const popupBody = document.createElement("div");
+        popupBody.className = "place-popup-body";
+
+        const titleEl = document.createElement("div");
+        titleEl.className = "popup-place-title";
+        titleEl.textContent = place.name;
+        popupBody.appendChild(titleEl);
+
+        for (const p of place.pages || []) {
+          const rowEl = document.createElement("div");
+          rowEl.className = "popup-link";
+          const linkEl = document.createElement("a");
+          linkEl.href = p.url;
+          linkEl.textContent = p.title;
+          rowEl.appendChild(linkEl);
+          popupBody.appendChild(rowEl);
+        }
+
+        const popup = new maplibregl.Popup({ offset: 25 }).setDOMContent(popupBody);
+        new maplibregl.Marker({ color: "#E5853B" })
+          .setLngLat(lngLat)
+          .setPopup(popup)
+          .addTo(map);
+      }
+
+      const focusMarkers = () => {
+        map.resize();
+        if (bounds.isEmpty()) return;
+        const sw = bounds.getSouthWest();
+        const ne = bounds.getNorthEast();
+        const samePoint = Math.abs(sw.lng - ne.lng) < 1e-6 && Math.abs(sw.lat - ne.lat) < 1e-6;
+        if (samePoint) {
+          map.jumpTo({ center: [sw.lng, sw.lat], zoom: 12 });
+        } else {
+          map.fitBounds(bounds, {
+            padding: { top: 45, right: 45, bottom: 85, left: 45 },
+            maxZoom: 13,
+            duration: 0
+          });
+        }
+      };
+
+      map.once("load", () => {
+        const applyWaterStyle = (patternName) => {
+          const layers = map.getStyle()?.layers || [];
+          for (const layer of layers) {
+            if (layer.type === "fill" && (layer.id.toLowerCase().includes("water") || layer["source-layer"] === "water")) {
+              if (patternName) {
+                map.setPaintProperty(layer.id, "fill-pattern", patternName);
+              } else {
+                map.setPaintProperty(layer.id, "fill-color", "#DCEFFA");
+              }
+            }
+          }
+        };
+
+        const img = new Image(64, 64);
+        img.onload = () => {
+          if (!map.hasImage("sea-pattern")) map.addImage("sea-pattern", img);
+          applyWaterStyle("sea-pattern");
+          focusMarkers();
+        };
+        img.onerror = () => {
+          applyWaterStyle(null);
+          focusMarkers();
+        };
+        img.src = "/sea.svg";
+      });
+    } catch (err) {
+      mapEl.textContent = `Map error: ${err?.message || err}`;
+    }
+  })();
+</script>
+
+
+    
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/glightbox/dist/js/glightbox.min.js" defer></script>
+  <script defer>
+    document.addEventListener("DOMContentLoaded", () => {
+      if (typeof GLightbox !== "undefined" && document.querySelector(".md-photo-link")) {
+        GLightbox({
+          selector: ".md-photo-link",
+          descPosition: "none"
+        });
+      }
+    });
+  </script>
+</body>
+</html>
