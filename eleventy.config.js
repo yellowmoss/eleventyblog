@@ -1,9 +1,21 @@
+import fs from "node:fs";
+import path from "node:path";
 import { DateTime } from "luxon";
 
 export default function (eleventyConfig) {
+  eleventyConfig.ignores.add("README.md");
   eleventyConfig.addPassthroughCopy({ public: "/" });
 
-  // Format ISO dates and human display dates
+  eleventyConfig.addGlobalData("places_index", () => {
+    for (const rel of ["_data/places_index.json", "data/places_index.json"]) {
+      const fullPath = path.resolve(rel);
+      if (fs.existsSync(fullPath)) {
+        return JSON.parse(fs.readFileSync(fullPath, "utf8"));
+      }
+    }
+    return {};
+  });
+
   eleventyConfig.addFilter("isoDate", (dateObj) => {
     if (!dateObj) return "";
     return DateTime.fromJSDate(new Date(dateObj), { zone: "utc" }).toISO();
@@ -17,12 +29,26 @@ export default function (eleventyConfig) {
   eleventyConfig.addFilter("dictmerge", (a, b) => ({ ...a, ...b }));
 
   eleventyConfig.addFilter("wordCount", (text = "") => {
-    const cleaned = String(text).replace(/<[^>]*>/g, " ").trim();
+    const cleaned = String(text)
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+      .replace(/<[^>]*>/g, " ")
+      .trim();
     if (!cleaned) return 0;
     return cleaned.split(/\s+/).length;
   });
 
-  // Wrap Markdown images in GLightbox links (replaces Hugo's render-image.html)
+  eleventyConfig.addFilter("plainSummary", (html = "", maxLen = 160) => {
+    const cleaned = String(html)
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (cleaned.length <= maxLen) return cleaned;
+    return cleaned.slice(0, maxLen).trim();
+  });
+
   eleventyConfig.amendLibrary("md", (md) => {
     const defaultImageRule =
       md.renderer.rules.image ||
@@ -30,8 +56,6 @@ export default function (eleventyConfig) {
 
     md.renderer.rules.image = (tokens, idx, options, env, self) => {
       const token = tokens[idx];
-      const src = token.attrGet("src") || "";
-      const alt = token.content || "";
       const title = token.attrGet("title");
 
       token.attrSet("class", "md-photo");
@@ -39,12 +63,12 @@ export default function (eleventyConfig) {
       token.attrSet("decoding", "async");
 
       const imgHtml = defaultImageRule(tokens, idx, options, env, self);
+      const src = token.attrGet("src") || "";
       const titleAttr = title ? ` title="${md.utils.escapeHtml(title)}"` : "";
       return `<a href="${md.utils.escapeHtml(src)}" class="glightbox md-photo-link"${titleAttr}>${imgHtml}</a>`;
     };
   });
 
-  // Collection of content pages in /articles/ (excluding index pages)
   eleventyConfig.addCollection("articles", (collectionApi) => {
     return collectionApi
       .getFilteredByGlob("articles/*.md")
@@ -52,7 +76,6 @@ export default function (eleventyConfig) {
       .sort((a, b) => b.date - a.date);
   });
 
-  // Group all content pages by frontmatter `place` (replaces home.placesjson.json)
   eleventyConfig.addCollection("placesGrouped", (collectionApi) => {
     const grouped = {};
     for (const item of collectionApi.getAll()) {

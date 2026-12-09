@@ -12,8 +12,8 @@
     const latListEl = document.getElementById("places-lat-links");
     if (!mapEl) return;
 
-    const placesIndex = {{ places_index | dump | safe }};
-    const groupedPages = {{ collections.placesGrouped | dump | safe }};
+    const placesIndex = {{ (places_index or {}) | dump | safe }};
+    const groupedPages = {{ (collections.placesGrouped or {}) | dump | safe }};
 
     const markers = [];
     const latEntries = [];

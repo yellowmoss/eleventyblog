@@ -10,8 +10,7 @@
   {% set canonicalUrl = site.url + page.url %}
   <link rel="canonical" href="{{ canonicalUrl }}" />
 
-  {% set rawDesc = description or content %}
-  {% set cleanDesc = rawDesc | striptags | replace("\n", " ") | truncate(160, true, "") | trim %}
+  {% set cleanDesc = (description or content) | plainSummary(160) %}
   {% if cleanDesc %}
     <meta name="description" content="{{ cleanDesc }}" />
     <meta property="og:description" content="{{ cleanDesc }}" />

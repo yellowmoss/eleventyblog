@@ -12,7 +12,7 @@ pagination:
 
 <div class="article-list">
   {% for post in pagedArticles %}
-    {% set summary = (post.data.description or (post.templateContent | striptags)) | replace("\n", " ") | truncate(155, true, "") | trim %}
+    {% set summary = (post.data.description or post.templateContent) | plainSummary(155) %}
     <article class="article-summary">
       <h2><a href="{{ post.url }}">{{ post.data.title or post.fileSlug }}</a></h2>
       {% if post.date %}
