@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import Image from "@11ty/eleventy-img";
 import { DateTime } from "luxon";
 
 const configDir = path.dirname(new URL(import.meta.url).pathname);
@@ -29,9 +30,29 @@ function stripNonContent(html = "") {
     .trim();
 }
 
+function resolveSourceImage(src, pageInputPath) {
+  if (!src || /^https?:\/\//i.test(src)) return null;
+
+  if (src.startsWith("/")) {
+    const publicCandidate = path.join(configDir, "public", src);
+    if (fs.existsSync(publicCandidate)) return publicCandidate;
+    const rootCandidate = path.join(configDir, src);
+    if (fs.existsSync(rootCandidate)) return rootCandidate;
+    return null;
+  }
+
+  const pageDir = pageInputPath ? path.dirname(path.resolve(configDir, pageInputPath)) : configDir;
+  const localCandidate = path.resolve(pageDir, src);
+  if (fs.existsSync(localCandidate)) return localCandidate;
+
+  const fallbackArticlesCandidate = path.resolve(configDir, "articles", src);
+  if (fs.existsSync(fallbackArticlesCandidate)) return fallbackArticlesCandidate;
+
+  return null;
+}
+
 export default function (eleventyConfig) {
   eleventyConfig.ignores.add("README.md");
-  eleventyConfig.ignores.add("places-json.njk");
   eleventyConfig.addPassthroughCopy({ public: "/" });
 
   eleventyConfig.addGlobalData("places_index", () => loadPlacesIndex());
@@ -78,6 +99,77 @@ export default function (eleventyConfig) {
       const titleAttr = title ? ` title="${md.utils.escapeHtml(title)}"` : "";
       return `<a href="${md.utils.escapeHtml(src)}" class="glightbox md-photo-link"${titleAttr}>${imgHtml}</a>`;
     };
+  });
+
+  eleventyConfig.addTransform("glightbox-resize-images", async function (content, outputPath) {
+    if (!outputPath || !outputPath.endsWith(".html") || !content.includes("md-photo")) {
+      return content;
+    }
+
+    const outDir = path.dirname(outputPath);
+    const outUrlDir = this.page?.url || "/";
+    const linkPattern =
+      /<a\b([^>]*class="[^"]*\bmd-photo-link\b[^"]*"[^>]*)>\s*<img\b([^>]*)>\s*<\/a>/gi;
+
+    const matches = [...content.matchAll(linkPattern)];
+    if (!matches.length) return content;
+
+    let updated = content;
+
+    for (const match of matches) {
+      const [fullMatch, aAttrs, imgAttrs] = match;
+      const srcMatch = imgAttrs.match(/\bsrc="([^"]+)"/i);
+      if (!srcMatch) continue;
+
+      const rawSrc = srcMatch[1];
+      const sourceFile = resolveSourceImage(rawSrc, this.page?.inputPath);
+      if (!sourceFile) continue;
+
+      const ext = path.extname(sourceFile).toLowerCase() || ".jpg";
+      const baseName = path.basename(sourceFile, ext);
+      const origFilename = `${baseName}-orig${ext}`;
+      const origDiskPath = path.join(outDir, origFilename);
+      const origUrl = `${outUrlDir.endsWith("/") ? outUrlDir : `${outUrlDir}/`}${origFilename}`;
+
+      fs.mkdirSync(outDir, { recursive: true });
+      fs.copyFileSync(sourceFile, origDiskPath);
+
+      const format = ext === ".png" ? "png" : ext === ".webp" ? "webp" : "jpeg";
+      const metadata = await Image(sourceFile, {
+        widths: [900],
+        formats: [format],
+        sharpJpegOptions: { quality: 85 },
+        sharpWebpOptions: { quality: 85 },
+        outputDir: outDir,
+        urlPath: outUrlDir.endsWith("/") ? outUrlDir : `${outUrlDir}/`,
+        filenameFormat: (_id, _src, width, fmt) => `${baseName}-${width}w.${fmt}`
+      });
+
+      const variants = metadata[format] || metadata.jpeg || Object.values(metadata).flat();
+      const displayVariant = variants[0];
+      if (!displayVariant) continue;
+
+      const newAAttrs = aAttrs.includes("href=")
+        ? aAttrs.replace(/\bhref="[^"]*"/i, `href="${origUrl}"`)
+        : `${aAttrs} href="${origUrl}"`;
+
+      let newImgAttrs = imgAttrs.replace(/\bsrc="[^"]*"/i, `src="${displayVariant.url}"`);
+      if (/\bwidth="[^"]*"/i.test(newImgAttrs)) {
+        newImgAttrs = newImgAttrs.replace(/\bwidth="[^"]*"/i, `width="${displayVariant.width}"`);
+      } else {
+        newImgAttrs += ` width="${displayVariant.width}"`;
+      }
+      if (/\bheight="[^"]*"/i.test(newImgAttrs)) {
+        newImgAttrs = newImgAttrs.replace(/\bheight="[^"]*"/i, `height="${displayVariant.height}"`);
+      } else {
+        newImgAttrs += ` height="${displayVariant.height}"`;
+      }
+
+      const replacement = `<a${newAAttrs}><img${newImgAttrs}></a>`;
+      updated = updated.replace(fullMatch, replacement);
+    }
+
+    return updated;
   });
 
   eleventyConfig.addCollection("articles", (collectionApi) => {
