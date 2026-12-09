@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const DATA_FILE = path.join(__dirname, "places_index.json");
+// Match your actual JSON filename in _data/
+const DATA_FILE = path.join(__dirname, "places-index.json");
 const CONTENT_DIR = path.resolve(__dirname, "..");
 const USER_AGENT = "NotesAndPhotographsEleventy/1.0 (https://ssgvultan.pages.dev/)";
 const TARGET_LANGS = ["en", "fr", "el"];
@@ -26,15 +27,14 @@ function normalizeQid(value) {
   return /^Q\d+$/.test(trimmed) ? trimmed : "";
 }
 
-function hasCompletePlaceData(entry) {
+function isCompleteEntry(entry) {
   const hasCoords =
     typeof entry?.lat === "number" &&
     Number.isFinite(entry.lat) &&
     typeof entry?.lon === "number" &&
     Number.isFinite(entry.lon);
 
-  const hasDefaultName = typeof entry?.name === "string" && entry.name.trim().length > 0;
-  const hasLangNames =
+  const hasNames =
     entry?.names &&
     typeof entry.names === "object" &&
     typeof entry.names.en === "string" &&
@@ -44,7 +44,7 @@ function hasCompletePlaceData(entry) {
     typeof entry.names.el === "string" &&
     entry.names.el.trim().length > 0;
 
-  return Boolean(hasCoords && hasDefaultName && hasLangNames);
+  return Boolean(hasCoords && hasNames);
 }
 
 async function collectMarkdownFiles(dir) {
@@ -69,7 +69,7 @@ async function collectMarkdownFiles(dir) {
   return files;
 }
 
-function extractPlaceQidsFromFrontmatter(markdown) {
+function extractPlaceQids(markdown) {
   const match = markdown.match(/^---\s*\r?\n([\s\S]*?)\r?\n---/);
   if (!match) return [];
 
@@ -87,8 +87,7 @@ function extractPlaceQidsFromFrontmatter(markdown) {
 
   const blockMatch = fm.match(/^place\s*:\s*\r?\n((?:\s*-\s*.+\r?\n?)+)/m);
   if (blockMatch) {
-    const lines = blockMatch[1].split(/\r?\n/);
-    for (const line of lines) {
+    for (const line of blockMatch[1].split(/\r?\n/)) {
       const itemMatch = line.match(/^\s*-\s*(.+)$/);
       if (itemMatch) {
         const qid = normalizeQid(itemMatch[1].trim().replace(/^["']|["']$/g, ""));
@@ -100,7 +99,7 @@ function extractPlaceQidsFromFrontmatter(markdown) {
   return qids;
 }
 
-function extractCoordsFromP625(entity) {
+function extractCoords(entity) {
   const claims = entity?.claims?.P625;
   if (!Array.isArray(claims) || claims.length === 0) return null;
 
@@ -113,7 +112,7 @@ function extractCoordsFromP625(entity) {
   return { lat: val.latitude, lon: val.longitude };
 }
 
-async function fetchWikidataEntities(qids) {
+async function fetchFromWikidata(qids) {
   const results = {};
   const chunkSize = 50;
 
@@ -134,7 +133,7 @@ async function fetchWikidataEntities(qids) {
     });
 
     if (!res.ok) {
-      throw new Error(`Wikidata request failed (${res.status} ${res.statusText})`);
+      throw new Error(`Wikidata error ${res.status} ${res.statusText}`);
     }
 
     const json = await res.json();
@@ -145,7 +144,7 @@ async function fetchWikidataEntities(qids) {
       if (!entity || entity.missing !== undefined) continue;
 
       const labels = entity.labels || {};
-      const coords = extractCoordsFromP625(entity);
+      const coords = extractCoords(entity);
 
       results[qid] = {
         names: {
@@ -163,23 +162,18 @@ async function fetchWikidataEntities(qids) {
 }
 
 export default async function () {
-  let parsed = {};
+  let diskData = {};
   try {
     const raw = await fs.readFile(DATA_FILE, "utf8");
-    parsed = JSON.parse(raw);
+    diskData = JSON.parse(raw);
   } catch (err) {
     if (err.code !== "ENOENT") throw err;
   }
 
   const indexData = {};
-  let changed = false;
-
-  for (const [rawKey, rawEntry] of Object.entries(parsed)) {
+  for (const [rawKey, rawEntry] of Object.entries(diskData)) {
     const qid = normalizeQid(rawKey);
-    if (!qid) {
-      changed = true;
-      continue;
-    }
+    if (!qid) continue;
 
     const entry = rawEntry && typeof rawEntry === "object" ? { ...rawEntry } : {};
     delete entry.id;
@@ -187,34 +181,25 @@ export default async function () {
 
     const existingNames = entry.names && typeof entry.names === "object" ? entry.names : {};
     entry.names = {
-      en: typeof existingNames.en === "string" && existingNames.en.trim()
-        ? existingNames.en.trim()
-        : (typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : null),
-      fr: typeof existingNames.fr === "string" && existingNames.fr.trim()
-        ? existingNames.fr.trim()
-        : null,
-      el: typeof existingNames.el === "string" && existingNames.el.trim()
-        ? existingNames.el.trim()
-        : null
+      en: existingNames.en || entry.name || null,
+      fr: existingNames.fr || null,
+      el: existingNames.el || null
     };
-
-    if (!entry.name && entry.names.en) {
-      entry.name = entry.names.en;
-    }
+    entry.name = entry.names.en || entry.name || null;
 
     indexData[qid] = entry;
   }
 
   const mdFiles = await collectMarkdownFiles(CONTENT_DIR);
-  const discoveredQids = new Set();
+  const referencedQids = new Set();
   for (const file of mdFiles) {
-    const content = await fs.readFile(file, "utf8");
-    for (const qid of extractPlaceQidsFromFrontmatter(content)) {
-      discoveredQids.add(qid);
+    const text = await fs.readFile(file, "utf8");
+    for (const qid of extractPlaceQids(text)) {
+      referencedQids.add(qid);
     }
   }
 
-  for (const qid of discoveredQids) {
+  for (const qid of referencedQids) {
     if (!Object.prototype.hasOwnProperty.call(indexData, qid)) {
       indexData[qid] = {
         name: null,
@@ -222,62 +207,60 @@ export default async function () {
         lat: null,
         lon: null
       };
-      changed = true;
     }
   }
 
-  const qidsToFetch = [];
-  for (const [qid, entry] of Object.entries(indexData)) {
-    if (!hasCompletePlaceData(entry)) {
-      qidsToFetch.push(qid);
-    }
+  const missingQids = Object.entries(indexData)
+    .filter(([, entry]) => !isCompleteEntry(entry))
+    .map(([qid]) => qid);
+
+  if (missingQids.length === 0) {
+    console.log("[places-index] Using cached data; 0 Wikidata API calls made.");
+    return indexData;
   }
 
-  if (qidsToFetch.length > 0) {
-    try {
-      const fetched = await fetchWikidataEntities(qidsToFetch);
+  let wroteFile = false;
+  try {
+    console.log(`[places-index] Fetching missing Q-IDs from Wikidata: ${missingQids.join(", ")}`);
+    const fetched = await fetchFromWikidata(missingQids);
 
-      for (const qid of qidsToFetch) {
-        const entry = indexData[qid];
-        const info = fetched[qid];
-        if (!info) continue;
+    for (const qid of missingQids) {
+      const entry = indexData[qid];
+      const info = fetched[qid];
+      if (!info) continue;
 
-        entry.names = entry.names || { en: null, fr: null, el: null };
-
-        for (const lang of TARGET_LANGS) {
-          if (!entry.names[lang] && info.names?.[lang]) {
-            entry.names[lang] = info.names[lang];
-            changed = true;
-          }
-        }
-
-        const resolvedDefaultName = entry.names.en || info.names?.en || info.names?.fr || info.names?.el || null;
-        if ((!entry.name || !entry.name.trim()) && resolvedDefaultName) {
-          entry.name = resolvedDefaultName;
-          changed = true;
-        }
-
-        if (typeof entry.lat !== "number" && typeof info.lat === "number") {
-          entry.lat = info.lat;
-          changed = true;
-        }
-
-        if (typeof entry.lon !== "number" && typeof info.lon === "number") {
-          entry.lon = info.lon;
-          changed = true;
+      for (const lang of TARGET_LANGS) {
+        if (!entry.names[lang] && info.names?.[lang]) {
+          entry.names[lang] = info.names[lang];
+          wroteFile = true;
         }
       }
-    } catch (err) {
-      console.warn(`[places_index] Could not fetch from Wikidata, using existing data: ${err.message}`);
+
+      const bestName = entry.names.en || info.names?.en || info.names?.fr || info.names?.el || null;
+      if (!entry.name && bestName) {
+        entry.name = bestName;
+        wroteFile = true;
+      }
+
+      if (typeof entry.lat !== "number" && typeof info.lat === "number") {
+        entry.lat = info.lat;
+        wroteFile = true;
+      }
+
+      if (typeof entry.lon !== "number" && typeof info.lon === "number") {
+        entry.lon = info.lon;
+        wroteFile = true;
+      }
     }
-  } else {
-    console.log("[places_index] All places cached in _data/places_index.json; skipping Wikidata API.");
+  } catch (err) {
+    console.warn(`[places-index] Wikidata lookup skipped due to error: ${err.message}`);
   }
 
-  if (changed) {
+  if (wroteFile) {
     await fs.writeFile(DATA_FILE, JSON.stringify(indexData, null, 2) + "\n", "utf8");
-    console.log(`[places_index] Saved updated data to ${DATA_FILE}`);
+    console.log(`[places-index] Updated ${DATA_FILE}`);
   }
 
   return indexData;
 }
+
