@@ -1,14 +1,4 @@
 {
-  "Q736742": {
-    "name": "Wimbledon",
-    "lat": 51.423611,
-    "lon": -0.217222,
-    "names": {
-      "en": "Wimbledon",
-      "fr": "Wimbledon",
-      "el": "Γουίμπλεντον"
-    }
-  },
   "Q90": {
     "name": "Paris",
     "names": {

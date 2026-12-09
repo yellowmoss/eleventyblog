@@ -1,6 +1,6 @@
 ---
 title: Wimbledon Tennis Championship
-place: Q90
+place: Q736742
 ---
 
 Two weeks on green grass in SW19 every summer remain the highlight of the grass-court season.
