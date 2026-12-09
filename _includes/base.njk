@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="{{ site.lang or 'en' }}">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  {% set fallbackTitle = page.fileSlug | replace("-", " ") | capitalize %}
+  {% set pageTitle = title or fallbackTitle %}
+  <title>{% if page.url == "/" %}{{ site.title }}{% else %}{{ pageTitle }} — {{ site.title }}{% endif %}</title>
+
+  {% set canonicalUrl = site.url + page.url %}
+  <link rel="canonical" href="{{ canonicalUrl }}" />
+
+  {% set rawDesc = description or content %}
+  {% set cleanDesc = rawDesc | striptags | replace("\n", " ") | truncate(160, true, "") | trim %}
+  {% if cleanDesc %}
+    <meta name="description" content="{{ cleanDesc }}" />
+    <meta property="og:description" content="{{ cleanDesc }}" />
+  {% endif %}
+  <meta property="og:title" content="{% if page.url == '/' %}{{ site.title }}{% else %}{{ pageTitle }}{% endif %}" />
+  <meta property="og:url" content="{{ canonicalUrl }}" />
+  <meta property="og:type" content="{% if page.url == '/' %}website{% else %}article{% endif %}" />
+
+  <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/glightbox/dist/css/glightbox.min.css" />
+  {% include "jsonld.njk" %}
+</head>
+<body>
+  <header>
+    <nav aria-label="Primary">
+      {% for item in site.nav %}
+        {% if not loop.first %} | {% endif %}
+        <a href="{{ item.url }}"{% if page.url == item.url %} aria-current="page"{% endif %}>{{ item.name }}</a>
+      {% endfor %}
+    </nav>
+  </header>
+
+  <main>
+    {% if backUrl %}
+      <nav class="back-link" aria-label="Back navigation">
+        <a href="{{ backUrl }}" data-back-link>back</a>
+      </nav>
+      <article>
+        <h2>{{ pageTitle }}</h2>
+        {{ content | safe }}
+      </article>
+      <script>
+        (() => {
+          const link = document.querySelector("[data-back-link]");
+          if (!link || !document.referrer) return;
+          try {
+            const refUrl = new URL(document.referrer);
+            if (refUrl.origin === window.location.origin && refUrl.href !== window.location.href) {
+              link.addEventListener("click", (event) => {
+                if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                window.location.href = refUrl.href;
+              });
+            }
+          } catch (_) {}
+        })();
+      </script>
+    {% else %}
+      {{ content | safe }}
+    {% endif %}
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/glightbox/dist/js/glightbox.min.js" defer></script>
+  <script defer>
+    document.addEventListener("DOMContentLoaded", () => {
+      if (typeof GLightbox !== "undefined" && document.querySelector(".md-photo-link")) {
+        GLightbox({
+          selector: ".md-photo-link",
+          descPosition: "none"
+        });
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,65 @@
+{% if page.url != "/" %}
+  {% set aboutPlaces = [] %}
+  {% if place %}
+    {% for rawKey in (place | string).split(",") %}
+      {% set key = rawKey | trim | lower %}
+      {% if key %}
+        {% set meta = places_index[key] %}
+        {% set placeObj = {
+          "@type": "Place",
+          "identifier": key,
+          "name": (meta.name if meta and meta.name else (rawKey | trim))
+        } %}
+        {% if meta and meta.lat != undefined and meta.lon != undefined %}
+          {% set placeObj = placeObj | dictmerge({
+            "geo": {
+              "@type": "GeoCoordinates",
+              "latitude": meta.lat,
+              "longitude": meta.lon
+            }
+          }) %}
+        {% endif %}
+        {% if meta and meta.url %}
+          {% set placeObj = placeObj | dictmerge({ "url": meta.url }) %}
+        {% endif %}
+        {% set wikiId = meta.wikidata or meta.sameAs if meta else "" %}
+        {% if wikiId %}
+          {% set sameAsUrl = wikiId if wikiId.startsWith("http") else ("https://www.wikidata.org/wiki/" + wikiId) %}
+          {% set placeObj = placeObj | dictmerge({ "sameAs": sameAsUrl }) %}
+        {% endif %}
+        {% set aboutPlaces = (aboutPlaces.push(placeObj), aboutPlaces) %}
+      {% endif %}
+    {% endfor %}
+  {% endif %}
+
+  {% set descText = (description or (content | striptags)) | replace("\n", " ") | trim %}
+  {% set wordCount = (content | striptags).split(/\s+/).length %}
+  {% set payload = {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    "headline": title or page.fileSlug,
+    "url": site.url + page.url,
+    "mainEntityOfPage": { "@type": "WebPage", "@id": site.url + page.url },
+    "wordCount": wordCount,
+    "inLanguage": site.lang or "en",
+    "author": { "@type": "Person", "name": site.author.name, "url": site.author.url },
+    "publisher": {
+      "@type": "Organization",
+      "name": site.publisher.name,
+      "logo": { "@type": "ImageObject", "url": site.url + site.publisher.logo }
+    }
+  } %}
+  {% if descText %}
+    {% set payload = payload | dictmerge({ "description": descText }) %}
+  {% endif %}
+  {% if image %}
+    {% set imgSrc = image if image.startsWith("http") else (site.url + image) %}
+    {% set payload = payload | dictmerge({ "image": [imgSrc] }) %}
+  {% endif %}
+  {% if aboutPlaces.length > 0 %}
+    {% set payload = payload | dictmerge({ "about": aboutPlaces }) %}
+  {% endif %}
+  <script type="application/ld+json">
+    {{ payload | dump(2) | safe }}
+  </script>
+{% endif %}

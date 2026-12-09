@@ -1,0 +1,8 @@
+---
+layout: base.njk
+title: Places
+permalink: /places/
+---
+<h1>{{ title }}</h1>
+{% if content %}<div class="section-intro">{{ content | safe }}</div>{% endif %}
+{% include "places-map.njk" %}
