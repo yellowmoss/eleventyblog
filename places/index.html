@@ -93,10 +93,11 @@
 
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="" />
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
-
-
 <script>
   (() => {
+    // Switch map labels easily: "en" (English), "fr" (French), or "el" (Greek)
+    const labelLang = "en";
+
     const mapEl = document.getElementById("places-map");
     const latListEl = document.getElementById("places-lat-links");
     if (!mapEl) return;
@@ -161,13 +162,21 @@
       return;
     }
 
-    const applyEnglishLabels = (map) => {
+    const langFieldMap = {
+      el: "name:el",
+      fr: "name:fr",
+      en: "name:en"
+    };
+
+    const applyLabelsByLang = (map, lang = labelLang) => {
+      const normalized = String(lang || "en").toLowerCase();
+      const nameProp = langFieldMap[normalized] || "name:en";
       const layers = map.getStyle()?.layers || [];
       for (const layer of layers) {
         if (layer.type === "symbol" && layer.layout && layer.layout["text-field"]) {
           map.setLayoutProperty(layer.id, "text-field", [
             "coalesce",
-            ["get", "name:en"],
+            ["get", nameProp],
             ["get", "name:latin"],
             ["get", "name"]
           ]);
@@ -281,7 +290,7 @@
       const safetyTimer = window.setTimeout(revealMap, 5000);
 
       map.once("load", () => {
-        applyEnglishLabels(map);
+        applyLabelsByLang(map, labelLang);
         tuneColors(map);
 
         const applyWaterStyle = (patternName) => {
@@ -322,10 +331,6 @@
     }
   })();
 </script>
-
-
-
-
 
 
     
