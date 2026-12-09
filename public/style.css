@@ -323,9 +323,34 @@ main img.md-photo {
   border-radius: 4px;
 }
 
+.glightbox-container .gslide-media {
+  max-width: 100vw;
+  max-height: 100vh;
+  max-height: 100dvh;
+  padding: 0;
+}
+
 .glightbox-container .gslide-image img {
-  max-width: 92vw;
-  max-height: 90vh;
+  max-width: 100vw;
+  max-height: 100vh;
+  max-height: 100dvh;
   width: auto;
   height: auto;
+  object-fit: contain;
+}
+
+@media (max-width: 767px) {
+  .glightbox-container .gslide-image img {
+    max-width: 100vw;
+    max-height: 92vh;
+    max-height: 92dvh;
+  }
+}
+
+@media (min-width: 1024px) {
+  .glightbox-container .gslide-image img {
+    max-width: 96vw;
+    max-height: 99vh;
+    max-height: 99dvh;
+  }
 }
