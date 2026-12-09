@@ -96,7 +96,7 @@
 <script>
   (() => {
     // Switch map labels easily: "en" (English), "fr" (French), or "el" (Greek)
-    const labelLang = "en";
+    const labelLang = "fr";
 
     const mapEl = document.getElementById("places-map");
     const latListEl = document.getElementById("places-lat-links");
@@ -115,7 +115,7 @@
       mapEl.textContent = msg;
     };
 
-    const placesIndex = {"Q90":{"name":"Paris","lat":48.856667,"lon":2.352222},"Q736742":{"name":"Wimbledon","lat":51.423611,"lon":-0.217222}};
+    const placesIndex = {"Q736742":{"name":"Wimbledon","lat":51.423611,"lon":-0.217222},"Q90":{"name":"Paris","lat":48.85666666666667,"lon":2.352222222222222}};
     const groupedPages = {"q90":[{"title":"Wimbledon Tennis Championship","url":"/articles/tennis/"}]};
 
     const prominentMountains = [
