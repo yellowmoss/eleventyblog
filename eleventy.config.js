@@ -14,6 +14,14 @@ export default function (eleventyConfig) {
     return DateTime.fromJSDate(new Date(dateObj), { zone: "utc" }).toFormat("d LLL yyyy");
   });
 
+  eleventyConfig.addFilter("dictmerge", (a, b) => ({ ...a, ...b }));
+
+  eleventyConfig.addFilter("wordCount", (text = "") => {
+    const cleaned = String(text).replace(/<[^>]*>/g, " ").trim();
+    if (!cleaned) return 0;
+    return cleaned.split(/\s+/).length;
+  });
+
   // Wrap Markdown images in GLightbox links (replaces Hugo's render-image.html)
   eleventyConfig.amendLibrary("md", (md) => {
     const defaultImageRule =

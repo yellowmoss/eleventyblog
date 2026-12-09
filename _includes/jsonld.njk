@@ -33,7 +33,7 @@
   {% endif %}
 
   {% set descText = (description or (content | striptags)) | replace("\n", " ") | trim %}
-  {% set wordCount = (content | striptags).split(/\s+/).length %}
+  {% set wordCount = content | wordCount %}
   {% set payload = {
     "@context": "https://schema.org",
     "@type": "BlogPosting",
