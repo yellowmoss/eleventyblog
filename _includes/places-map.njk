@@ -72,7 +72,7 @@
         if (layer.type === "symbol" && layer.layout && layer.layout["text-field"]) {
           map.setLayoutProperty(layer.id, "text-field", [
             "coalesce",
-            ["get", "name:fr"],
+            ["get", "name:el"],
             ["get", "name:latin"],
             ["get", "name"]
           ]);
