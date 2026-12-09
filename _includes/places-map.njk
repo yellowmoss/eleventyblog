@@ -52,6 +52,35 @@
       return;
     }
 
+    const applyEnglishLabels = (map) => {
+      const layers = map.getStyle()?.layers || [];
+      for (const layer of layers) {
+        if (layer.type === "symbol" && layer.layout && layer.layout["text-field"]) {
+          map.setLayoutProperty(layer.id, "text-field", [
+            "coalesce",
+            ["get", "name:en"],
+            ["get", "name:latin"],
+            ["get", "name"]
+          ]);
+        }
+      }
+    };
+
+    const tuneColors = (map) => {
+      const layers = map.getStyle()?.layers || [];
+      for (const layer of layers) {
+        if (layer.type !== "fill") continue;
+        const id = layer.id.toLowerCase();
+        const srcLayer = (layer["source-layer"] || "").toLowerCase();
+
+        if (id.includes("park") || id.includes("forest") || id.includes("wood") || srcLayer === "landcover") {
+          map.setPaintProperty(layer.id, "fill-opacity", 0.75);
+        } else if (id.includes("landuse") || id.includes("residential")) {
+          map.setPaintProperty(layer.id, "fill-opacity", 0.55);
+        }
+      }
+    };
+
     try {
       const bounds = new maplibregl.LngLatBounds();
       for (const place of markers) {
@@ -69,11 +98,14 @@
 
       const map = new maplibregl.Map({
         container: "places-map",
-        style: "https://tiles.openfreemap.org/styles/positron",
+        style: "https://tiles.openfreemap.org/styles/liberty",
         center,
-        zoom: samePoint ? 12 : 4,
+        zoom: samePoint ? 7 : 2,
+        minZoom: 0,
+        maxZoom: 7,
         scrollZoom: false
       });
+
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 
       for (const place of markers) {
@@ -109,12 +141,15 @@
         if (bounds.isEmpty() || samePoint) return;
         map.fitBounds(bounds, {
           padding: { top: 45, right: 45, bottom: 85, left: 45 },
-          maxZoom: 13,
+          maxZoom: 7,
           duration: 0
         });
       };
 
       map.once("load", () => {
+        applyEnglishLabels(map);
+        tuneColors(map);
+
         const applyWaterStyle = (patternName) => {
           const layers = map.getStyle()?.layers || [];
           for (const layer of layers) {
@@ -122,7 +157,7 @@
               if (patternName) {
                 map.setPaintProperty(layer.id, "fill-pattern", patternName);
               } else {
-                map.setPaintProperty(layer.id, "fill-color", "#DCEFFA");
+                map.setPaintProperty(layer.id, "fill-color", "#9AD0EC");
               }
             }
           }
@@ -145,3 +180,5 @@
     }
   })();
 </script>
+
+
