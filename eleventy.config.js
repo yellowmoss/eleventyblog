@@ -81,6 +81,15 @@ export default function (eleventyConfig) {
     return cleaned.slice(0, maxLen).trim();
   });
 
+  eleventyConfig.addFilter("plainText", (html = "") => {
+    return String(html)
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  });
+
   eleventyConfig.amendLibrary("md", (md) => {
     const defaultImageRule =
       md.renderer.rules.image ||

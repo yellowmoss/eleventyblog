@@ -32,8 +32,9 @@
     {% endfor %}
   {% endif %}
 
-  {% set descText = (description or (content | striptags)) | replace("\n", " ") | trim %}
-  {% set wordCount = content | wordCount %}
+  {% set plainBody = content | plainText %}
+  {% set descText = (description or plainBody) | replace("\n", " ") | trim %}
+  {% set wordCount = plainBody | wordCount %}
   {% set payload = {
     "@context": "https://schema.org",
     "@type": "BlogPosting",
