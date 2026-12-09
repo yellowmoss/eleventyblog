@@ -6,7 +6,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Match your actual JSON filename in _data/
-const DATA_FILE = path.join(__dirname, "places-index.json");
+
+const DATA_FILE = path.join(__dirname, "places_index.json");
 const CONTENT_DIR = path.resolve(__dirname, "..");
 const USER_AGENT = "NotesAndPhotographsEleventy/1.0 (https://ssgvultan.pages.dev/)";
 const TARGET_LANGS = ["en", "fr", "el"];
