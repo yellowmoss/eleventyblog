@@ -65,6 +65,35 @@
       return;
     }
 
+
+    const applyFrenchLabels = (map) => {
+      const layers = map.getStyle()?.layers || [];
+      for (const layer of layers) {
+        if (layer.type === "symbol" && layer.layout && layer.layout["text-field"]) {
+          map.setLayoutProperty(layer.id, "text-field", [
+            "coalesce",
+            ["get", "name:fr"],
+            ["get", "name:latin"],
+            ["get", "name"]
+          ]);
+        }
+      }
+    };
+
+    /*
+    const applyGreekLabels = (map) => {
+      const layers = map.getStyle()?.layers || [];
+      for (const layer of layers) {
+        if (layer.type === "symbol" && layer.layout && layer.layout["text-field"]) {
+          map.setLayoutProperty(layer.id, "text-field", [
+            "coalesce",
+            ["get", "name:el"],
+            ["get", "name:latin"],
+            ["get", "name"]
+          ]);
+        }
+      }
+    };
     const applyEnglishLabels = (map) => {
       const layers = map.getStyle()?.layers || [];
       for (const layer of layers) {
@@ -78,6 +107,7 @@
         }
       }
     };
+    */
 
     const tuneColors = (map) => {
       const layers = map.getStyle()?.layers || [];
