@@ -8,8 +8,8 @@
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
 <script>
   (() => {
-    // Switch map labels easily: "en" (English), "fr" (French), or "el" (Greek)
-    const labelLang = "fr";
+    // Switch map & popup language: "en" (English), "fr" (French), or "el" (Greek)
+    const labelLang = "en";
 
     const mapEl = document.getElementById("places-map");
     const latListEl = document.getElementById("places-lat-links");
@@ -26,6 +26,16 @@
       mapEl.style.opacity = "1";
       mapEl.style.pointerEvents = "auto";
       mapEl.textContent = msg;
+    };
+
+    const getLocalizedPlaceName = (meta, fallbackId, lang = labelLang) => {
+      const normalized = String(lang || "en").toLowerCase();
+      return (
+        meta?.names?.[normalized] ||
+        meta?.names?.en ||
+        meta?.name ||
+        fallbackId
+      );
     };
 
     const placesIndex = {{ (places_index or {}) | dump | safe }};
@@ -46,11 +56,12 @@
       const meta = placesIndex[qid];
       if (!meta || typeof meta.lat !== "number" || typeof meta.lon !== "number") continue;
 
-      const placeName = meta.name || qid;
-      markers.push({ id: qid, name: placeName, lat: meta.lat, lon: meta.lon, pages });
+      const popupName = getLocalizedPlaceName(meta, qid, labelLang);
+      const indexName = meta.names?.en || meta.name || qid;
+      markers.push({ id: qid, name: popupName, lat: meta.lat, lon: meta.lon, pages });
 
       for (const p of pages) {
-        latEntries.push({ lat: meta.lat, placeName, title: p.title, url: p.url });
+        latEntries.push({ lat: meta.lat, placeName: indexName, title: p.title, url: p.url });
       }
     }
 
@@ -244,5 +255,3 @@
     }
   })();
 </script>
-
-

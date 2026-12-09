@@ -6,10 +6,19 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const DATA_FILE = path.join(__dirname, "places_index.json");
-const CONTENT_DIR = path.resolve(__dirname, ".."); // Change to path.resolve(__dirname, "../src") if needed
+const CONTENT_DIR = path.resolve(__dirname, "..");
 const USER_AGENT = "NotesAndPhotographsEleventy/1.0 (https://ssgvultan.pages.dev/)";
+const TARGET_LANGS = ["en", "fr", "el"];
 
-const SKIP_DIRS = new Set(["node_modules", "_site", ".git", ".github", "_data", "_includes", "_layouts"]);
+const SKIP_DIRS = new Set([
+  "node_modules",
+  "_site",
+  ".git",
+  ".github",
+  "_data",
+  "_includes",
+  "_layouts"
+]);
 
 function normalizeQid(value) {
   if (typeof value !== "string") return "";
@@ -18,14 +27,24 @@ function normalizeQid(value) {
 }
 
 function hasCompletePlaceData(entry) {
-  return (
-    typeof entry?.name === "string" &&
-    entry.name.trim().length > 0 &&
+  const hasCoords =
     typeof entry?.lat === "number" &&
     Number.isFinite(entry.lat) &&
     typeof entry?.lon === "number" &&
-    Number.isFinite(entry.lon)
-  );
+    Number.isFinite(entry.lon);
+
+  const hasDefaultName = typeof entry?.name === "string" && entry.name.trim().length > 0;
+  const hasLangNames =
+    entry?.names &&
+    typeof entry.names === "object" &&
+    typeof entry.names.en === "string" &&
+    entry.names.en.trim().length > 0 &&
+    typeof entry.names.fr === "string" &&
+    entry.names.fr.trim().length > 0 &&
+    typeof entry.names.el === "string" &&
+    entry.names.el.trim().length > 0;
+
+  return Boolean(hasCoords && hasDefaultName && hasLangNames);
 }
 
 async function collectMarkdownFiles(dir) {
@@ -57,7 +76,6 @@ function extractPlaceQidsFromFrontmatter(markdown) {
   const fm = match[1];
   const qids = [];
 
-  // Matches: place: Q90 or place: Q90, Q736742 or place: "Q90"
   const inlineMatch = fm.match(/^place\s*:\s*(.+)$/m);
   if (inlineMatch) {
     const rawVal = inlineMatch[1].trim().replace(/^["']|["']$/g, "");
@@ -67,10 +85,6 @@ function extractPlaceQidsFromFrontmatter(markdown) {
     }
   }
 
-  // Matches YAML list syntax under place:
-  // place:
-  //   - Q90
-  //   - Q736742
   const blockMatch = fm.match(/^place\s*:\s*\r?\n((?:\s*-\s*.+\r?\n?)+)/m);
   if (blockMatch) {
     const lines = blockMatch[1].split(/\r?\n/);
@@ -109,7 +123,7 @@ async function fetchWikidataEntities(qids) {
     url.searchParams.set("action", "wbgetentities");
     url.searchParams.set("format", "json");
     url.searchParams.set("props", "labels|claims");
-    url.searchParams.set("languages", "en");
+    url.searchParams.set("languages", TARGET_LANGS.join("|"));
     url.searchParams.set("ids", batch.join("|"));
 
     const res = await fetch(url.toString(), {
@@ -130,11 +144,15 @@ async function fetchWikidataEntities(qids) {
       const entity = entities[qid];
       if (!entity || entity.missing !== undefined) continue;
 
-      const name = entity.labels?.en?.value || null;
+      const labels = entity.labels || {};
       const coords = extractCoordsFromP625(entity);
 
       results[qid] = {
-        name,
+        names: {
+          en: labels.en?.value || null,
+          fr: labels.fr?.value || null,
+          el: labels.el?.value || null
+        },
         lat: coords ? coords.lat : null,
         lon: coords ? coords.lon : null
       };
@@ -162,13 +180,31 @@ export default async function () {
       changed = true;
       continue;
     }
+
     const entry = rawEntry && typeof rawEntry === "object" ? { ...rawEntry } : {};
     delete entry.id;
     delete entry.wikidata;
+
+    const existingNames = entry.names && typeof entry.names === "object" ? entry.names : {};
+    entry.names = {
+      en: typeof existingNames.en === "string" && existingNames.en.trim()
+        ? existingNames.en.trim()
+        : (typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : null),
+      fr: typeof existingNames.fr === "string" && existingNames.fr.trim()
+        ? existingNames.fr.trim()
+        : null,
+      el: typeof existingNames.el === "string" && existingNames.el.trim()
+        ? existingNames.el.trim()
+        : null
+    };
+
+    if (!entry.name && entry.names.en) {
+      entry.name = entry.names.en;
+    }
+
     indexData[qid] = entry;
   }
 
-  // Discover any Q-IDs referenced in article frontmatter
   const mdFiles = await collectMarkdownFiles(CONTENT_DIR);
   const discoveredQids = new Set();
   for (const file of mdFiles) {
@@ -180,7 +216,12 @@ export default async function () {
 
   for (const qid of discoveredQids) {
     if (!Object.prototype.hasOwnProperty.call(indexData, qid)) {
-      indexData[qid] = {};
+      indexData[qid] = {
+        name: null,
+        names: { en: null, fr: null, el: null },
+        lat: null,
+        lon: null
+      };
       changed = true;
     }
   }
@@ -201,14 +242,26 @@ export default async function () {
         const info = fetched[qid];
         if (!info) continue;
 
-        if ((!entry.name || !entry.name.trim()) && info.name) {
-          entry.name = info.name;
+        entry.names = entry.names || { en: null, fr: null, el: null };
+
+        for (const lang of TARGET_LANGS) {
+          if (!entry.names[lang] && info.names?.[lang]) {
+            entry.names[lang] = info.names[lang];
+            changed = true;
+          }
+        }
+
+        const resolvedDefaultName = entry.names.en || info.names?.en || info.names?.fr || info.names?.el || null;
+        if ((!entry.name || !entry.name.trim()) && resolvedDefaultName) {
+          entry.name = resolvedDefaultName;
           changed = true;
         }
+
         if (typeof entry.lat !== "number" && typeof info.lat === "number") {
           entry.lat = info.lat;
           changed = true;
         }
+
         if (typeof entry.lon !== "number" && typeof info.lon === "number") {
           entry.lon = info.lon;
           changed = true;
@@ -217,13 +270,14 @@ export default async function () {
     } catch (err) {
       console.warn(`[places_index] Could not fetch from Wikidata, using existing data: ${err.message}`);
     }
+  } else {
+    console.log("[places_index] All places cached in _data/places_index.json; skipping Wikidata API.");
   }
 
   if (changed) {
     await fs.writeFile(DATA_FILE, JSON.stringify(indexData, null, 2) + "\n", "utf8");
+    console.log(`[places_index] Saved updated data to ${DATA_FILE}`);
   }
 
   return indexData;
 }
-
-
