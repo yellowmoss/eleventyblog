@@ -145,7 +145,7 @@ export default function (eleventyConfig) {
 
       const format = ext === ".png" ? "png" : ext === ".webp" ? "webp" : "jpeg";
       const metadata = await Image(sourceFile, {
-        widths: [900],
+        widths: [640],
         formats: [format],
         sharpJpegOptions: { quality: 85 },
         sharpWebpOptions: { quality: 85 },
