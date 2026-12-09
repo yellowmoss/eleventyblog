@@ -9,7 +9,7 @@
 <script>
   (() => {
     // Switch map labels easily: "en" (English), "fr" (French), or "el" (Greek)
-    const labelLang = "fr";
+    const labelLang = "en";
 
     const mapEl = document.getElementById("places-map");
     const latListEl = document.getElementById("places-lat-links");
@@ -42,12 +42,12 @@
     const latEntries = [];
 
     for (const [rawId, pages] of Object.entries(groupedPages)) {
-      const key = rawId.trim().toLowerCase();
-      const meta = placesIndex[key];
+      const qid = String(rawId || "").trim().toUpperCase();
+      const meta = placesIndex[qid];
       if (!meta || typeof meta.lat !== "number" || typeof meta.lon !== "number") continue;
 
-      const placeName = meta.name || key;
-      markers.push({ id: key, name: placeName, lat: meta.lat, lon: meta.lon, pages });
+      const placeName = meta.name || qid;
+      markers.push({ id: qid, name: placeName, lat: meta.lat, lon: meta.lon, pages });
 
       for (const p of pages) {
         latEntries.push({ lat: meta.lat, placeName, title: p.title, url: p.url });
@@ -244,3 +244,5 @@
     }
   })();
 </script>
+
+
