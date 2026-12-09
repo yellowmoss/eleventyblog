@@ -1,5 +1,9 @@
-const fs = require("node:fs/promises");
-const path = require("node:path");
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const DATA_FILE = path.join(__dirname, "places_index.json");
 const USER_AGENT = "NotesAndPhotographsEleventy/1.0 (https://ssgvultan.pages.dev/)";
@@ -79,7 +83,7 @@ async function fetchWikidataEntities(qids) {
   return results;
 }
 
-module.exports = async function () {
+export default async function () {
   const raw = await fs.readFile(DATA_FILE, "utf8");
   const parsed = JSON.parse(raw);
 
@@ -139,6 +143,6 @@ module.exports = async function () {
   }
 
   return indexData;
-};
+}
 
 
