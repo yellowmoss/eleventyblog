@@ -1,0 +1,16 @@
+{
+  "prs": {
+    "id": "prs",
+    "wikidata": "Q90",
+    "name": "Paris",
+    "lat": 48.856667,
+    "lon": 2.352222
+  },
+  "wmb": {
+    "id": "wmb",
+    "wikidata": "Q736742",
+    "name": "Wimbledon",
+    "lat": 51.423611,
+    "lon": -0.217222
+  }
+}
