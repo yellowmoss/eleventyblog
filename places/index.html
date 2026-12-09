@@ -96,7 +96,7 @@
 <script>
   (() => {
     // Switch map labels easily: "en" (English), "fr" (French), or "el" (Greek)
-    const labelLang = "fr";
+    const labelLang = "en";
 
     const mapEl = document.getElementById("places-map");
     const latListEl = document.getElementById("places-lat-links");
@@ -115,8 +115,8 @@
       mapEl.textContent = msg;
     };
 
-    const placesIndex = {"prs":{"id":"prs","wikidata":"Q90","name":"Paris","lat":48.856667,"lon":2.352222},"wmb":{"id":"wmb","wikidata":"Q736742","name":"Wimbledon","lat":51.423611,"lon":-0.217222}};
-    const groupedPages = {"wmb":[{"title":"Wimbledon Tennis Championship","url":"/articles/tennis/"}]};
+    const placesIndex = {"Q90":{"name":"Paris","lat":48.856667,"lon":2.352222},"Q736742":{"name":"Wimbledon","lat":51.423611,"lon":-0.217222}};
+    const groupedPages = {"q736742":[{"title":"Wimbledon Tennis Championship","url":"/articles/tennis/"}]};
 
     const prominentMountains = [
       { name: "Ben Nevis", elevationM: 1345, lat: 56.7969, lon: -5.0036 },
@@ -129,12 +129,12 @@
     const latEntries = [];
 
     for (const [rawId, pages] of Object.entries(groupedPages)) {
-      const key = rawId.trim().toLowerCase();
-      const meta = placesIndex[key];
+      const qid = String(rawId || "").trim().toUpperCase();
+      const meta = placesIndex[qid];
       if (!meta || typeof meta.lat !== "number" || typeof meta.lon !== "number") continue;
 
-      const placeName = meta.name || key;
-      markers.push({ id: key, name: placeName, lat: meta.lat, lon: meta.lon, pages });
+      const placeName = meta.name || qid;
+      markers.push({ id: qid, name: placeName, lat: meta.lat, lon: meta.lon, pages });
 
       for (const p of pages) {
         latEntries.push({ lat: meta.lat, placeName, title: p.title, url: p.url });
@@ -331,6 +331,8 @@
     }
   })();
 </script>
+
+
 
 
     
