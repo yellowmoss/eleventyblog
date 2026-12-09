@@ -93,6 +93,8 @@
 
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="" />
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
+
+
 <script>
   (() => {
     const mapEl = document.getElementById("places-map");
@@ -114,6 +116,13 @@
 
     const placesIndex = {"prs":{"id":"prs","wikidata":"Q90","name":"Paris","lat":48.856667,"lon":2.352222},"wmb":{"id":"wmb","wikidata":"Q736742","name":"Wimbledon","lat":51.423611,"lon":-0.217222}};
     const groupedPages = {"wmb":[{"title":"Wimbledon Tennis Championship","url":"/articles/tennis/"}]};
+
+    const prominentMountains = [
+      { name: "Ben Nevis", elevationM: 1345, lat: 56.7969, lon: -5.0036 },
+      { name: "Yr Wyddfa (Snowdon)", elevationM: 1085, lat: 53.0685, lon: -4.0762 },
+      { name: "Mont Blanc", elevationM: 4805, lat: 45.8326, lon: 6.8652 },
+      { name: "Mount Etna", elevationM: 3357, lat: 37.751, lon: 14.9934 }
+    ];
 
     const markers = [];
     const latEntries = [];
@@ -152,70 +161,6 @@
       return;
     }
 
-
-
-
-const prominentMountains = [
-  { name: "Ben Nevis", elevationM: 1345, lat: 56.7969, lon: -5.0036 },
-  { name: "Yr Wyddfa (Snowdon)", elevationM: 1085, lat: 53.0685, lon: -4.0762 },
-  { name: "Mont Blanc", elevationM: 4805, lat: 45.8326, lon: 6.8652 },
-  { name: "Mount Etna", elevationM: 3357, lat: 37.751, lon: 14.9934 }
-];
-
-for (const mtn of prominentMountains) {
-  const el = document.createElement("div");
-  el.className = "mountain-marker";
-  el.title = `${mtn.name} (${mtn.elevationM} m)`;
-  el.style.cssText = [
-    "width: 0; height: 0;",
-    "border-left: 6px solid transparent;",
-    "border-right: 6px solid transparent;",
-    "border-bottom: 10px solid #4A5568;",
-    "cursor: pointer;"
-  ].join(" ");
-
-  const popup = new maplibregl.Popup({ offset: 12 }).setHTML(
-    `<strong>${mtn.name}</strong><div>${mtn.elevationM.toLocaleString()} m</div>`
-  );
-
-  new maplibregl.Marker({ element: el, anchor: "bottom" })
-    .setLngLat([mtn.lon, mtn.lat])
-    .setPopup(popup)
-    .addTo(map);
-}
-
-
-
-
-
-    const applyFrenchLabels = (map) => {
-      const layers = map.getStyle()?.layers || [];
-      for (const layer of layers) {
-        if (layer.type === "symbol" && layer.layout && layer.layout["text-field"]) {
-          map.setLayoutProperty(layer.id, "text-field", [
-            "coalesce",
-            ["get", "name:el"],
-            ["get", "name:latin"],
-            ["get", "name"]
-          ]);
-        }
-      }
-    };
-
-    /*
-    const applyGreekLabels = (map) => {
-      const layers = map.getStyle()?.layers || [];
-      for (const layer of layers) {
-        if (layer.type === "symbol" && layer.layout && layer.layout["text-field"]) {
-          map.setLayoutProperty(layer.id, "text-field", [
-            "coalesce",
-            ["get", "name:el"],
-            ["get", "name:latin"],
-            ["get", "name"]
-          ]);
-        }
-      }
-    };
     const applyEnglishLabels = (map) => {
       const layers = map.getStyle()?.layers || [];
       for (const layer of layers) {
@@ -229,7 +174,6 @@ for (const mtn of prominentMountains) {
         }
       }
     };
-    */
 
     const tuneColors = (map) => {
       const layers = map.getStyle()?.layers || [];
@@ -274,6 +218,28 @@ for (const mtn of prominentMountains) {
 
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 
+      for (const mtn of prominentMountains) {
+        const el = document.createElement("div");
+        el.className = "mountain-marker";
+        el.title = `${mtn.name} (${mtn.elevationM} m)`;
+        el.style.cssText = [
+          "width: 0; height: 0;",
+          "border-left: 6px solid transparent;",
+          "border-right: 6px solid transparent;",
+          "border-bottom: 10px solid #4A5568;",
+          "cursor: pointer;"
+        ].join(" ");
+
+        const popup = new maplibregl.Popup({ offset: 12 }).setHTML(
+          `<strong>${mtn.name}</strong><div>${mtn.elevationM.toLocaleString()} m</div>`
+        );
+
+        new maplibregl.Marker({ element: el, anchor: "bottom" })
+          .setLngLat([mtn.lon, mtn.lat])
+          .setPopup(popup)
+          .addTo(map);
+      }
+
       for (const place of markers) {
         const lngLat = [place.lon, place.lat];
 
@@ -315,7 +281,7 @@ for (const mtn of prominentMountains) {
       const safetyTimer = window.setTimeout(revealMap, 5000);
 
       map.once("load", () => {
-        applyFrenchLabels(map);
+        applyEnglishLabels(map);
         tuneColors(map);
 
         const applyWaterStyle = (patternName) => {
@@ -356,6 +322,9 @@ for (const mtn of prominentMountains) {
     }
   })();
 </script>
+
+
+
 
 
 
