@@ -2,19 +2,39 @@ import fs from "node:fs";
 import path from "node:path";
 import { DateTime } from "luxon";
 
+const configDir = path.dirname(new URL(import.meta.url).pathname);
+
+function loadPlacesIndex() {
+  const candidates = [
+    path.join(configDir, "_data/places_index.json"),
+    path.join(configDir, "data/places_index.json"),
+    path.resolve("_data/places_index.json"),
+    path.resolve("data/places_index.json")
+  ];
+
+  for (const filePath of candidates) {
+    if (fs.existsSync(filePath)) {
+      return JSON.parse(fs.readFileSync(filePath, "utf8"));
+    }
+  }
+  return {};
+}
+
+function stripNonContent(html = "") {
+  return String(html)
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export default function (eleventyConfig) {
   eleventyConfig.ignores.add("README.md");
+  eleventyConfig.ignores.add("places-json.njk");
   eleventyConfig.addPassthroughCopy({ public: "/" });
 
-  eleventyConfig.addGlobalData("places_index", () => {
-    for (const rel of ["_data/places_index.json", "data/places_index.json"]) {
-      const fullPath = path.resolve(rel);
-      if (fs.existsSync(fullPath)) {
-        return JSON.parse(fs.readFileSync(fullPath, "utf8"));
-      }
-    }
-    return {};
-  });
+  eleventyConfig.addGlobalData("places_index", () => loadPlacesIndex());
 
   eleventyConfig.addFilter("isoDate", (dateObj) => {
     if (!dateObj) return "";
@@ -29,22 +49,13 @@ export default function (eleventyConfig) {
   eleventyConfig.addFilter("dictmerge", (a, b) => ({ ...a, ...b }));
 
   eleventyConfig.addFilter("wordCount", (text = "") => {
-    const cleaned = String(text)
-      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
-      .replace(/<[^>]*>/g, " ")
-      .trim();
+    const cleaned = stripNonContent(text);
     if (!cleaned) return 0;
     return cleaned.split(/\s+/).length;
   });
 
   eleventyConfig.addFilter("plainSummary", (html = "", maxLen = 160) => {
-    const cleaned = String(html)
-      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
+    const cleaned = stripNonContent(html);
     if (cleaned.length <= maxLen) return cleaned;
     return cleaned.slice(0, maxLen).trim();
   });

@@ -42,24 +42,42 @@
       });
     }
 
-    if (!markers.length) return;
+    if (!markers.length) {
+      mapEl.textContent = "No place coordinates matched in places_index.json.";
+      return;
+    }
+
     if (typeof maplibregl === "undefined") {
       mapEl.textContent = "Map library did not load (check network, ad blockers, or Content-Security-Policy).";
       return;
     }
 
     try {
+      const bounds = new maplibregl.LngLatBounds();
+      for (const place of markers) {
+        bounds.extend([place.lon, place.lat]);
+      }
+
+      const sw = bounds.getSouthWest();
+      const ne = bounds.getNorthEast();
+      const samePoint =
+        Math.abs(sw.lng - ne.lng) < 1e-6 &&
+        Math.abs(sw.lat - ne.lat) < 1e-6;
+      const center = samePoint
+        ? [sw.lng, sw.lat]
+        : [(sw.lng + ne.lng) / 2, (sw.lat + ne.lat) / 2];
+
       const map = new maplibregl.Map({
         container: "places-map",
         style: "https://tiles.openfreemap.org/styles/positron",
+        center,
+        zoom: samePoint ? 12 : 4,
         scrollZoom: false
       });
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 
-      const bounds = new maplibregl.LngLatBounds();
       for (const place of markers) {
         const lngLat = [place.lon, place.lat];
-        bounds.extend(lngLat);
 
         const popupBody = document.createElement("div");
         popupBody.className = "place-popup-body";
@@ -88,19 +106,12 @@
 
       const focusMarkers = () => {
         map.resize();
-        if (bounds.isEmpty()) return;
-        const sw = bounds.getSouthWest();
-        const ne = bounds.getNorthEast();
-        const samePoint = Math.abs(sw.lng - ne.lng) < 1e-6 && Math.abs(sw.lat - ne.lat) < 1e-6;
-        if (samePoint) {
-          map.jumpTo({ center: [sw.lng, sw.lat], zoom: 12 });
-        } else {
-          map.fitBounds(bounds, {
-            padding: { top: 45, right: 45, bottom: 85, left: 45 },
-            maxZoom: 13,
-            duration: 0
-          });
-        }
+        if (bounds.isEmpty() || samePoint) return;
+        map.fitBounds(bounds, {
+          padding: { top: 45, right: 45, bottom: 85, left: 45 },
+          maxZoom: 13,
+          duration: 0
+        });
       };
 
       map.once("load", () => {
