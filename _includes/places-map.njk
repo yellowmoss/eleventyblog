@@ -1,4 +1,4 @@
-<div id="places-map" style="margin-bottom: 1.75rem;"></div>
+<div id="places-map" style="margin-bottom: 1.75rem; opacity: 0; pointer-events: none; transition: opacity 90ms ease-out;"></div>
 <section class="places-lat-index" aria-labelledby="places-lat-heading">
   <h2 id="places-lat-heading">Places north to south</h2>
   <div id="places-lat-links" class="places-lat-links"></div>
@@ -11,6 +11,19 @@
     const mapEl = document.getElementById("places-map");
     const latListEl = document.getElementById("places-lat-links");
     if (!mapEl) return;
+
+    const revealMap = () => {
+      if (mapEl.dataset.revealed === "1") return;
+      mapEl.dataset.revealed = "1";
+      mapEl.style.opacity = "1";
+      mapEl.style.pointerEvents = "auto";
+    };
+
+    const showFallbackMessage = (msg) => {
+      mapEl.style.opacity = "1";
+      mapEl.style.pointerEvents = "auto";
+      mapEl.textContent = msg;
+    };
 
     const placesIndex = {{ (places_index or {}) | dump | safe }};
     const groupedPages = {{ (collections.placesGrouped or {}) | dump | safe }};
@@ -43,12 +56,12 @@
     }
 
     if (!markers.length) {
-      mapEl.textContent = "No place coordinates matched in places_index.json.";
+      showFallbackMessage("No place coordinates matched in places_index.json.");
       return;
     }
 
     if (typeof maplibregl === "undefined") {
-      mapEl.textContent = "Map library did not load (check network, ad blockers, or Content-Security-Policy).";
+      showFallbackMessage("Map library did not load (check network, ad blockers, or Content-Security-Policy).");
       return;
     }
 
@@ -100,10 +113,11 @@
         container: "places-map",
         style: "https://tiles.openfreemap.org/styles/liberty",
         center,
-        zoom: samePoint ? 5 : 2,
-        minZoom: 2,
-        maxZoom: 5,
-        scrollZoom: false
+        zoom: samePoint ? 7 : 2,
+        minZoom: 0,
+        maxZoom: 7,
+        scrollZoom: false,
+        fadeDuration: 0
       });
 
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
@@ -146,6 +160,8 @@
         });
       };
 
+      const safetyTimer = window.setTimeout(revealMap, 5000);
+
       map.once("load", () => {
         applyEnglishLabels(map);
         tuneColors(map);
@@ -163,22 +179,29 @@
           }
         };
 
+        const finishSetupAndWaitForIdle = () => {
+          focusMarkers();
+          map.once("idle", () => {
+            window.clearTimeout(safetyTimer);
+            requestAnimationFrame(revealMap);
+          });
+        };
+
         const img = new Image(64, 64);
         img.onload = () => {
           if (!map.hasImage("sea-pattern")) map.addImage("sea-pattern", img);
           applyWaterStyle("sea-pattern");
-          focusMarkers();
+          finishSetupAndWaitForIdle();
         };
         img.onerror = () => {
           applyWaterStyle(null);
-          focusMarkers();
+          finishSetupAndWaitForIdle();
         };
         img.src = "/sea.svg";
       });
     } catch (err) {
-      mapEl.textContent = `Map error: ${err?.message || err}`;
+      showFallbackMessage(`Map error: ${err?.message || err}`);
     }
   })();
 </script>
-
 
