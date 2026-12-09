@@ -6,10 +6,11 @@
 
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="" />
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
-
-
 <script>
   (() => {
+    // Switch map labels easily: "en" (English), "fr" (French), or "el" (Greek)
+    const labelLang = "en";
+
     const mapEl = document.getElementById("places-map");
     const latListEl = document.getElementById("places-lat-links");
     if (!mapEl) return;
@@ -27,8 +28,8 @@
       mapEl.textContent = msg;
     };
 
-    const placesIndex = {"prs":{"id":"prs","wikidata":"Q90","name":"Paris","lat":48.856667,"lon":2.352222},"wmb":{"id":"wmb","wikidata":"Q736742","name":"Wimbledon","lat":51.423611,"lon":-0.217222}};
-    const groupedPages = {"wmb":[{"title":"Wimbledon Tennis Championship","url":"/articles/tennis/"}]};
+    const placesIndex = {{ (places_index or {}) | dump | safe }};
+    const groupedPages = {{ (collections.placesGrouped or {}) | dump | safe }};
 
     const prominentMountains = [
       { name: "Ben Nevis", elevationM: 1345, lat: 56.7969, lon: -5.0036 },
@@ -74,13 +75,21 @@
       return;
     }
 
-    const applyEnglishLabels = (map) => {
+    const langFieldMap = {
+      el: "name:el",
+      fr: "name:fr",
+      en: "name:en"
+    };
+
+    const applyLabelsByLang = (map, lang = labelLang) => {
+      const normalized = String(lang || "en").toLowerCase();
+      const nameProp = langFieldMap[normalized] || "name:en";
       const layers = map.getStyle()?.layers || [];
       for (const layer of layers) {
         if (layer.type === "symbol" && layer.layout && layer.layout["text-field"]) {
           map.setLayoutProperty(layer.id, "text-field", [
             "coalesce",
-            ["get", "name:en"],
+            ["get", nameProp],
             ["get", "name:latin"],
             ["get", "name"]
           ]);
@@ -194,7 +203,7 @@
       const safetyTimer = window.setTimeout(revealMap, 5000);
 
       map.once("load", () => {
-        applyEnglishLabels(map);
+        applyLabelsByLang(map, labelLang);
         tuneColors(map);
 
         const applyWaterStyle = (patternName) => {
@@ -235,7 +244,3 @@
     }
   })();
 </script>
-
-
-
-
