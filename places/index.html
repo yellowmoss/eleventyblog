@@ -153,6 +153,41 @@
     }
 
 
+
+
+const prominentMountains = [
+  { name: "Ben Nevis", elevationM: 1345, lat: 56.7969, lon: -5.0036 },
+  { name: "Yr Wyddfa (Snowdon)", elevationM: 1085, lat: 53.0685, lon: -4.0762 },
+  { name: "Mont Blanc", elevationM: 4805, lat: 45.8326, lon: 6.8652 },
+  { name: "Mount Etna", elevationM: 3357, lat: 37.751, lon: 14.9934 }
+];
+
+for (const mtn of prominentMountains) {
+  const el = document.createElement("div");
+  el.className = "mountain-marker";
+  el.title = `${mtn.name} (${mtn.elevationM} m)`;
+  el.style.cssText = [
+    "width: 0; height: 0;",
+    "border-left: 6px solid transparent;",
+    "border-right: 6px solid transparent;",
+    "border-bottom: 10px solid #4A5568;",
+    "cursor: pointer;"
+  ].join(" ");
+
+  const popup = new maplibregl.Popup({ offset: 12 }).setHTML(
+    `<strong>${mtn.name}</strong><div>${mtn.elevationM.toLocaleString()} m</div>`
+  );
+
+  new maplibregl.Marker({ element: el, anchor: "bottom" })
+    .setLngLat([mtn.lon, mtn.lat])
+    .setPopup(popup)
+    .addTo(map);
+}
+
+
+
+
+
     const applyFrenchLabels = (map) => {
       const layers = map.getStyle()?.layers || [];
       for (const layer of layers) {
