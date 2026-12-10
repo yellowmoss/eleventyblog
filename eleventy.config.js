@@ -67,6 +67,31 @@ function loadMysiteConfig() {
   return { defaultLang: "en", bannerColor: "skyblue" };
 }
 
+function resolveOutputDir(dir, results) {
+  const cliOutArg = process.argv.find((arg) => arg.startsWith("--output="));
+  if (cliOutArg) {
+    return path.resolve(cliOutArg.slice("--output=".length));
+  }
+  const cliOutIdx = process.argv.indexOf("--output");
+  if (cliOutIdx !== -1 && process.argv[cliOutIdx + 1]) {
+    return path.resolve(process.argv[cliOutIdx + 1]);
+  }
+
+  const firstOut = results?.[0]?.outputPath;
+  if (firstOut) {
+    const normalized = path.resolve(firstOut);
+    for (const marker of ["_site_public", "_site_private", "_site"]) {
+      const markerSuffix = `${path.sep}${marker}${path.sep}`;
+      const idx = normalized.lastIndexOf(markerSuffix);
+      if (idx !== -1) {
+        return normalized.slice(0, idx + marker.length + 1);
+      }
+    }
+  }
+
+  return path.resolve(dir?.output || "_site");
+}
+
 function buildBannerSvg(rawColor) {
   const fill = sanitizeBannerColor(rawColor);
   return `<svg xmlns='http://www.w3.org/2000/svg'  width='44' height='44' viewBox='0 0 200 200'>
@@ -284,10 +309,7 @@ export default function (eleventyConfig) {
   eleventyConfig.addGlobalData("mysiteConfig", () => loadMysiteConfig());
 
   eleventyConfig.on("eleventy.after", ({ dir, results }) => {
-    const outDir =
-      dir?.output ||
-      (results?.[0]?.outputPath ? path.dirname(path.dirname(results[0].outputPath)) : null) ||
-      path.resolve("_site");
+    const outDir = resolveOutputDir(dir, results);
     const cfg = loadMysiteConfig();
     const fill = sanitizeBannerColor(cfg.bannerColor);
     writeBannerSvg(outDir, fill);
@@ -506,5 +528,3 @@ export default function (eleventyConfig) {
     htmlTemplateEngine: "njk"
   };
 }
-
-
