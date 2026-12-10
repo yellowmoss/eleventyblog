@@ -54,10 +54,16 @@ function loadMysiteConfig() {
   for (const filePath of candidates) {
     if (fs.existsSync(filePath)) {
       try {
-        return JSON.parse(fs.readFileSync(filePath, "utf8"));
-      } catch (_) {}
+        const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+        console.log(`[site-config] Loaded ${filePath}: ${JSON.stringify(parsed)}`);
+        return parsed;
+      } catch (err) {
+        console.warn(`[site-config] Failed parsing ${filePath}: ${err.message}`);
+      }
     }
   }
+
+  console.log(`[site-config] Not found (cwd=${process.cwd()}, configDir=${configDir}); using defaults`);
   return { defaultLang: "en", bannerColor: "skyblue" };
 }
 
@@ -265,8 +271,6 @@ async function createSquareThumbnail(src, item, size = 120, suffix = "sq", useFa
 }
 
 export default function (eleventyConfig) {
-  const mysiteConfig = loadMysiteConfig();
-
   eleventyConfig.ignores.add("README.md");
   eleventyConfig.ignores.add("eleventysite_src/**");
   eleventyConfig.ignores.add("eleventyblog_src/**");
@@ -277,14 +281,17 @@ export default function (eleventyConfig) {
   eleventyConfig.addPassthroughCopy({ public: "/" });
 
   eleventyConfig.addGlobalData("places_index", () => loadPlacesIndex());
-  eleventyConfig.addGlobalData("mysiteConfig", mysiteConfig);
+  eleventyConfig.addGlobalData("mysiteConfig", () => loadMysiteConfig());
 
   eleventyConfig.on("eleventy.after", ({ dir, results }) => {
     const outDir =
       dir?.output ||
       (results?.[0]?.outputPath ? path.dirname(path.dirname(results[0].outputPath)) : null) ||
       path.resolve("_site");
-    writeBannerSvg(outDir, mysiteConfig.bannerColor);
+    const cfg = loadMysiteConfig();
+    const fill = sanitizeBannerColor(cfg.bannerColor);
+    writeBannerSvg(outDir, fill);
+    console.log(`[banner.svg] Wrote fill="${fill}" to ${path.join(outDir, "banner.svg")}`);
   });
 
   eleventyConfig.addFilter("isoDate", (dateObj) => {
@@ -499,3 +506,5 @@ export default function (eleventyConfig) {
     htmlTemplateEngine: "njk"
   };
 }
+
+
