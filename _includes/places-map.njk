@@ -58,13 +58,14 @@
     };
 
     const readInitialLang = () => {
+      const configLang = normalizeLang(configuredDefaultLang);
       try {
         const saved = window.localStorage.getItem(storageKey);
         if (saved && ["en", "fr", "el"].includes(saved.toLowerCase())) {
           return saved.toLowerCase();
         }
       } catch (_) {}
-      return normalizeLang(configuredDefaultLang);
+      return configLang;
     };
 
     let labelLang = readInitialLang();
@@ -170,7 +171,7 @@
       if (!meta || typeof meta.lat !== "number" || typeof meta.lon !== "number") continue;
 
       const popupName = getLocalizedPlaceName(meta, qid, labelLang);
-      const indexName = meta.names?.en || meta.name || qid;
+      const indexName = getLocalizedPlaceName(meta, qid, labelLang);
       markers.push({ id: qid, name: popupName, lat: meta.lat, lon: meta.lon, pages });
 
       for (const p of pages) {
