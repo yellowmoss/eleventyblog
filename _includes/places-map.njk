@@ -13,7 +13,8 @@
   (() => {
     const tStart = performance.now();
     let tMapInit = tStart;
-    let tLoad = null;
+    let tStyleLoad = null;
+    let tRender = null;
     let tIdle = null;
     let revealedBySafetyTimer = false;
 
@@ -22,7 +23,6 @@
     // Switch map & popup language: "en" (English), "fr" (French), or "el" (Greek)
     const labelLang = "en";
     const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
-    const STYLE_CACHE_KEY = "places-map-style-liberty-v1";
 
     const mapEl = document.getElementById("places-map");
     const metricsEl = document.getElementById("places-map-metrics");
@@ -33,11 +33,11 @@
       if (metricsEl) metricsEl.textContent = text;
     };
 
-    const revealMap = (source = "load") => {
+    const revealMap = (source = "render") => {
       if (mapEl.dataset.revealed === "1") return;
       mapEl.dataset.revealed = "1";
       const totalMs = elapsedMs(tStart);
-      const styleMs = tLoad !== null ? Math.round(tLoad - tStart) : null;
+      const styleMs = tStyleLoad !== null ? Math.round(tStyleLoad - tStart) : null;
       const initMs = Math.round(tMapInit - tStart);
 
       mapEl.dataset.renderMs = String(totalMs);
@@ -47,7 +47,7 @@
       setMetricsText(
         `Map render: ${totalMs} ms total` +
         ` (init: ${initMs} ms` +
-        `, style/load: ${styleMs !== null ? `${styleMs} ms` : "n/a"}` +
+        `, style.load: ${styleMs !== null ? `${styleMs} ms` : "n/a"}` +
         `, via ${source}${revealedBySafetyTimer ? ", safety timeout" : ""})`
       );
     };
@@ -71,6 +71,29 @@
 
     const placesIndex = {{ (places_index or {}) | dump | safe }};
     const groupedPages = {{ (collections.placesGrouped or {}) | dump | safe }};
+    const rawEmbeddedStyle = {{ (mapStyle or null) | dump | safe }};
+
+    // Trim heavy/detail layers from embedded style to cut style parsing & tile overhead
+    const prepareStyle = (styleObj) => {
+      if (!styleObj || typeof styleObj !== "object") return STYLE_URL;
+
+      const copy = { ...styleObj };
+      // Drop sprite sheet fetch if markers/fills don't rely on sprite icons
+      delete copy.sprite;
+
+      if (Array.isArray(copy.layers)) {
+        copy.layers = copy.layers.filter((layer) => {
+          const id = String(layer.id || "").toLowerCase();
+          const srcLayer = String(layer["source-layer"] || "").toLowerCase();
+          // Keep core geography, water, land, and place labels; drop dense minor detail layers
+          if (srcLayer === "building" || id.includes("building") || id.includes("poi") || id.includes("housenumber")) {
+            return false;
+          }
+          return true;
+        });
+      }
+      return copy;
+    };
 
     const prominentMountains = [
       { name: "Ben Nevis", elevationM: 1345, lat: 56.7969, lon: -5.0036 },
@@ -153,28 +176,6 @@
       }
     };
 
-    // Load cached style JSON synchronously from localStorage when available so MapLibre starts immediately
-    const getCachedStyleOrUrl = () => {
-      try {
-        const cached = window.localStorage.getItem(STYLE_CACHE_KEY);
-        if (cached) return JSON.parse(cached);
-      } catch {}
-
-      // Fetch and cache for future visits in the background
-      fetch(STYLE_URL)
-        .then((res) => (res.ok ? res.text() : null))
-        .then((text) => {
-          if (text) {
-            try {
-              window.localStorage.setItem(STYLE_CACHE_KEY, text);
-            } catch {}
-          }
-        })
-        .catch(() => {});
-
-      return STYLE_URL;
-    };
-
     try {
       const bounds = new maplibregl.LngLatBounds();
       for (const place of markers) {
@@ -190,7 +191,7 @@
       tMapInit = performance.now();
       const mapOptions = {
         container: "places-map",
-        style: getCachedStyleOrUrl(),
+        style: prepareStyle(rawEmbeddedStyle),
         minZoom: 2,
         maxZoom: 7,
         scrollZoom: false,
@@ -201,7 +202,6 @@
         mapOptions.center = [sw.lng, sw.lat];
         mapOptions.zoom = 7;
       } else {
-        // Initialize directly at the target viewport so MapLibre doesn't fetch zoom-2 tiles first
         mapOptions.bounds = bounds;
         mapOptions.fitBoundsOptions = {
           padding: { top: 45, right: 45, bottom: 85, left: 45 },
@@ -268,12 +268,15 @@
         revealMap("safetyTimer");
       }, 2500);
 
-      // Reveal as soon as the style & initial viewport are ready instead of waiting for idle
-      map.once("load", () => {
-        tLoad = performance.now();
+      map.once("style.load", () => {
+        tStyleLoad = performance.now();
         applyLabelsAndStyles(map, labelLang);
+      });
+
+      map.once("render", () => {
+        if (!tRender) tRender = performance.now();
         window.clearTimeout(safetyTimer);
-        requestAnimationFrame(() => revealMap("load"));
+        revealMap("render");
       });
 
       map.once("idle", () => {
@@ -287,3 +290,4 @@
     }
   })();
 </script>
+
