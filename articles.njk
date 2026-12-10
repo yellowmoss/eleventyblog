@@ -11,17 +11,32 @@ pagination:
 {% if content %}<div class="section-intro">{{ content | safe }}</div>{% endif %}
 
 <div class="article-list">
-  {% for post in pagedArticles %}
-    {% set summary = (post.data.description or post.templateContent) | plainSummary(155) %}
+  {% for article in (pagination.items or collections.articles) %}
     <article class="article-summary">
-      <h2><a href="{{ post.url }}">{{ post.data.title or post.fileSlug }}</a></h2>
-      {% if post.date %}
-        <time datetime="{{ post.date | isoDate }}">{{ post.date | readableDate }}</time>
+      {% if article.data.thumb240 %}
+        <a href="{{ article.url }}" class="article-thumb-link">
+          <img
+            src="{{ article.data.thumb240 }}"
+            alt="{{ article.data.title }}"
+            width="240"
+            height="240"
+            loading="lazy"
+            decoding="async"
+            class="article-thumb"
+          />
+        </a>
       {% endif %}
-      <p>{{ summary }}</p>
+      <div class="article-summary-content">
+        <h2><a href="{{ article.url }}">{{ article.data.title }}</a></h2>
+        {% if article.date %}
+          <time datetime="{{ article.date | isoDate }}">{{ article.date | readableDate }}</time>
+        {% endif %}
+        <p>{{ article.templateContent | plainSummary(160) }}</p>
+      </div>
     </article>
   {% endfor %}
 </div>
+
 
 {% if pagination.pages.length > 1 %}
   <nav class="pagination" aria-label="Articles pagination">
