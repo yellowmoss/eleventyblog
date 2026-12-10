@@ -1,4 +1,5 @@
 <div id="places-map" style="margin-bottom: 1.75rem; opacity: 0; pointer-events: none; transition: opacity 90ms ease-out;"></div>
+<p id="places-map-metrics" style="font-size: 0.85rem; opacity: 0.8; margin-top: -1rem; margin-bottom: 1.5rem;"></p>
 <section class="places-lat-index" aria-labelledby="places-lat-heading">
   <h2 id="places-lat-heading">Places north to south</h2>
   <div id="places-lat-links" class="places-lat-links"></div>
@@ -20,23 +21,40 @@
     const labelLang = "en";
 
     const mapEl = document.getElementById("places-map");
+    const metricsEl = document.getElementById("places-map-metrics");
     const latListEl = document.getElementById("places-lat-links");
     if (!mapEl) return;
+
+    const setMetricsText = (text) => {
+      if (metricsEl) metricsEl.textContent = text;
+    };
 
     const revealMap = (source = "idle") => {
       if (mapEl.dataset.revealed === "1") return;
       mapEl.dataset.revealed = "1";
       const totalMs = elapsedMs(tStart);
+      const styleMs = tLoad !== null ? Math.round(tLoad - tStart) : null;
+      const idleMs = tIdle !== null ? Math.round(tIdle - tStart) : null;
+      const initMs = Math.round(tMapInit - tStart);
+
       mapEl.dataset.renderMs = String(totalMs);
       mapEl.style.opacity = "1";
       mapEl.style.pointerEvents = "auto";
 
+      setMetricsText(
+        `Map render: ${totalMs} ms total` +
+        ` (init: ${initMs} ms` +
+        `, style: ${styleMs !== null ? `${styleMs} ms` : "n/a"}` +
+        `, idle: ${idleMs !== null ? `${idleMs} ms` : "n/a"}` +
+        `, via ${source}${revealedBySafetyTimer ? ", safety timeout" : ""})`
+      );
+
       console.log("[places-map] Render timings (ms):", {
         source,
         timedOutAt5000ms: revealedBySafetyTimer,
-        scriptToMapInit: Math.round(tMapInit - tStart),
-        toStyleLoad: tLoad !== null ? Math.round(tLoad - tStart) : null,
-        toFirstIdle: tIdle !== null ? Math.round(tIdle - tStart) : null,
+        scriptToMapInit: initMs,
+        toStyleLoad: styleMs,
+        toFirstIdle: idleMs,
         totalToReveal: totalMs
       });
     };
@@ -45,6 +63,7 @@
       mapEl.style.opacity = "1";
       mapEl.style.pointerEvents = "auto";
       mapEl.textContent = msg;
+      setMetricsText(`Map render failed after ${elapsedMs(tStart)} ms.`);
       console.warn(`[places-map] Fallback after ${elapsedMs(tStart)} ms: ${msg}`);
     };
 
@@ -281,5 +300,4 @@
     }
   })();
 </script>
-
 
