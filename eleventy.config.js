@@ -58,11 +58,26 @@ function resolveSourceImage(src, pageInputPath) {
 }
 
 function extractFirstImageSrc(item) {
-  const rawContent = item.template?.frontMatter?.content || "";
-  const mdMatch = rawContent.match(/!\[[^\]]*\]\(\s*<?([^)\s]+)>?(?:\s+"[^"]*")?\s*\)/);
+  let rawText = item?.rawInput || "";
+  if (!rawText && item?.inputPath) {
+    const diskCandidates = [
+      path.resolve(item.inputPath),
+      path.resolve(configDir, item.inputPath)
+    ];
+    for (const candidate of diskCandidates) {
+      if (fs.existsSync(candidate)) {
+        rawText = fs.readFileSync(candidate, "utf8");
+        break;
+      }
+    }
+  }
+
+  const body = String(rawText).replace(/^---\s*\r?\n[\s\S]*?\r?\n---\s*(?:\r?\n|$)/, "");
+
+  const mdMatch = body.match(/!\[[^\]]*\]\(\s*<?([^)\s]+)>?(?:\s+"[^"]*")?\s*\)/);
   if (mdMatch?.[1]) return mdMatch[1].trim();
 
-  const htmlMatch = rawContent.match(/<img\b[^>]*\bsrc=["']([^"']+)["']/i);
+  const htmlMatch = body.match(/<img\b[^>]*\bsrc=["']([^"']+)["']/i);
   if (htmlMatch?.[1]) return htmlMatch[1].trim();
 
   return null;
