@@ -20,8 +20,16 @@
 
     const elapsedMs = (since = tStart) => Math.round(performance.now() - since);
 
-    // Switch map & popup language: "en" (English), "fr" (French), or "el" (Greek)
-    const labelLang = "en";
+    const configuredDefaultLang = {{ (mysiteConfig.defaultLang or 'en') | dump | safe }};
+    const normalizeLang = (val) => {
+      const lower = String(val || "").trim().toLowerCase();
+      return ["en", "fr", "el"].includes(lower) ? lower : "en";
+    };
+
+    let labelLang =
+      (typeof window.getSiteLang === "function" && normalizeLang(window.getSiteLang())) ||
+      normalizeLang(configuredDefaultLang);
+
     const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 
     const mapEl = document.getElementById("places-map");
@@ -60,7 +68,7 @@
     };
 
     const getLocalizedPlaceName = (meta, fallbackId, lang = labelLang) => {
-      const normalized = String(lang || "en").toLowerCase();
+      const normalized = normalizeLang(lang);
       return (
         meta?.names?.[normalized] ||
         meta?.names?.en ||
@@ -77,19 +85,16 @@
       Object.entries(placesIndex || {}).map(([k, v]) => [String(k).trim().toLowerCase(), v])
     );
 
-    // Trim heavy/detail layers from embedded style to cut style parsing & tile overhead
     const prepareStyle = (styleObj) => {
       if (!styleObj || typeof styleObj !== "object") return STYLE_URL;
 
       const copy = { ...styleObj };
-      // Drop sprite sheet fetch if markers/fills don't rely on sprite icons
       delete copy.sprite;
 
       if (Array.isArray(copy.layers)) {
         copy.layers = copy.layers.filter((layer) => {
           const id = String(layer.id || "").toLowerCase();
           const srcLayer = String(layer["source-layer"] || "").toLowerCase();
-          // Keep core geography, water, land, and place labels; drop dense minor detail layers
           if (srcLayer === "building" || id.includes("building") || id.includes("poi") || id.includes("housenumber")) {
             return false;
           }
@@ -154,7 +159,7 @@
     };
 
     const applyLabelsAndStyles = (map, lang = labelLang) => {
-      const normalized = String(lang || "en").toLowerCase();
+      const normalized = normalizeLang(lang);
       const nameProp = langFieldMap[normalized] || "name:en";
       const layers = map.getStyle()?.layers || [];
 
@@ -215,6 +220,7 @@
       }
 
       const map = new maplibregl.Map(mapOptions);
+      const placeMarkerRecords = [];
 
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 
@@ -283,12 +289,27 @@
           popupBody.appendChild(rowEl);
         }
 
+        const updatePopupTitle = (lang) => {
+          const meta = placesIndex[place.id] || placesByLowerKey.get(place.id.toLowerCase());
+          titleEl.textContent = getLocalizedPlaceName(meta, place.id, lang);
+        };
+        placeMarkerRecords.push({ updatePopupTitle });
+
         const popup = new maplibregl.Popup({ offset: 25 }).setDOMContent(popupBody);
         new maplibregl.Marker({ color: "#E5853B" })
           .setLngLat(lngLat)
           .setPopup(popup)
           .addTo(map);
       }
+
+      window.addEventListener("sitelangchange", (event) => {
+        const nextLang = normalizeLang(event.detail?.lang);
+        labelLang = nextLang;
+        placeMarkerRecords.forEach((rec) => rec.updatePopupTitle(labelLang));
+        if (map.isStyleLoaded()) {
+          applyLabelsAndStyles(map, labelLang);
+        }
+      });
 
       const safetyTimer = window.setTimeout(() => {
         revealedBySafetyTimer = true;

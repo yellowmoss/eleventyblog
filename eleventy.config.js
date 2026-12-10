@@ -7,6 +7,65 @@ const configDir = path.dirname(new URL(import.meta.url).pathname);
 const buildTarget = (process.env.BUILD_TARGET || "private").toLowerCase();
 const isPublicBuild = buildTarget === "public";
 
+const W3C_COLORS = new Set([
+  "aliceblue", "antiquewhite", "aqua", "aquamarine", "azure", "beige", "bisque", "black",
+  "blanchedalmond", "blue", "blueviolet", "brown", "burlywood", "cadetblue", "chartreuse",
+  "chocolate", "coral", "cornflowerblue", "cornsilk", "crimson", "cyan", "darkblue",
+  "darkcyan", "darkgoldenrod", "darkgray", "darkgreen", "darkgrey", "darkkhaki",
+  "darkmagenta", "darkolivegreen", "darkorange", "darkorchid", "darkred", "darksalmon",
+  "darkseagreen", "darkslateblue", "darkslategray", "darkslategrey", "darkturquoise",
+  "darkviolet", "deeppink", "deepskyblue", "dimgray", "dimgrey", "dodgerblue", "firebrick",
+  "floralwhite", "forestgreen", "fuchsia", "gainsboro", "ghostwhite", "gold", "goldenrod",
+  "gray", "green", "greenyellow", "grey", "honeydew", "hotpink", "indianred", "indigo",
+  "ivory", "khaki", "lavender", "lavenderblush", "lawngreen", "lemonchiffon", "lightblue",
+  "lightcoral", "lightcyan", "lightgoldenrodyellow", "lightgray", "lightgreen", "lightgrey",
+  "lightpink", "lightsalmon", "lightseagreen", "lightskyblue", "lightslategray",
+  "lightslategrey", "lightsteelblue", "lightyellow", "lime", "limegreen", "linen",
+  "magenta", "maroon", "mediumaquamarine", "mediumblue", "mediumorchid", "mediumpurple",
+  "mediumseagreen", "mediumslateblue", "mediumspringgreen", "mediumturquoise",
+  "mediumvioletred", "midnightblue", "mintcream", "mistyrose", "moccasin", "navajowhite",
+  "navy", "oldlace", "olive", "olivedrab", "orange", "orangered", "orchid", "palegoldenrod",
+  "palegreen", "paleturquoise", "palevioletred", "papayawhip", "peachpuff", "peru", "pink",
+  "plum", "powderblue", "purple", "rebeccapurple", "red", "rosybrown", "royalblue",
+  "saddlebrown", "salmon", "sandybrown", "seagreen", "seashell", "sienna", "silver",
+  "skyblue", "slateblue", "slategray", "slategrey", "snow", "springgreen", "steelblue",
+  "tan", "teal", "thistle", "tomato", "turquoise", "violet", "wheat", "white", "whitesmoke",
+  "yellow", "yellowgreen"
+]);
+
+function sanitizeBannerColor(rawColor) {
+  const val = String(rawColor || "").trim();
+  if (/^#[0-9a-fA-F]{3,8}$/.test(val)) return val;
+  const lower = val.toLowerCase();
+  return W3C_COLORS.has(lower) ? lower : "skyblue";
+}
+
+function loadMysiteConfig() {
+  const candidates = [
+    path.resolve("_data/mysiteConfig.json"),
+    path.resolve("site-config.json"),
+    path.join(configDir, "_data/mysiteConfig.json")
+  ];
+  for (const filePath of candidates) {
+    if (fs.existsSync(filePath)) {
+      try {
+        return JSON.parse(fs.readFileSync(filePath, "utf8"));
+      } catch (_) {}
+    }
+  }
+  return { defaultLang: "en", bannerColor: "skyblue" };
+}
+
+function writeBannerSvg(outputDir, rawColor) {
+  const fill = sanitizeBannerColor(rawColor);
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='44' height='44' viewBox='0 0 200 200'>
+<rect fill='#ffffff' width='200' height='200'/>
+<polygon fill='${fill}' fill-opacity='1' points='100 0 0 100 100 100 100 200 200 100 200 0'/></svg>
+`;
+  fs.mkdirSync(outputDir, { recursive: true });
+  fs.writeFileSync(path.join(outputDir, "banner.svg"), svg, "utf8");
+}
+
 function parseArticleDate(rawDate) {
   if (rawDate instanceof Date && !Number.isNaN(rawDate.getTime())) {
     return rawDate;
@@ -197,6 +256,8 @@ async function createSquareThumbnail(src, item, size = 120, suffix = "sq", useFa
 }
 
 export default function (eleventyConfig) {
+  const mysiteConfig = loadMysiteConfig();
+
   eleventyConfig.ignores.add("README.md");
   eleventyConfig.ignores.add("eleventysite_src/**");
   eleventyConfig.ignores.add("eleventyblog_src/**");
@@ -204,6 +265,12 @@ export default function (eleventyConfig) {
   eleventyConfig.addPassthroughCopy({ public: "/" });
 
   eleventyConfig.addGlobalData("places_index", () => loadPlacesIndex());
+  eleventyConfig.addGlobalData("mysiteConfig", mysiteConfig);
+
+  eleventyConfig.on("eleventy.after", ({ dir }) => {
+    const outDir = dir?.output || "_site";
+    writeBannerSvg(outDir, mysiteConfig.bannerColor);
+  });
 
   eleventyConfig.addFilter("isoDate", (dateObj) => {
     const parsed = parseArticleDate(dateObj);
@@ -225,10 +292,15 @@ export default function (eleventyConfig) {
     return cleaned.split(/\s+/).length;
   });
 
-  eleventyConfig.addFilter("plainSummary", (html = "", maxLen = 160) => {
+  eleventyConfig.addFilter("plainSummary", (html = "", maxLen = 119) => {
+    const limit = Math.min(Number(maxLen) || 119, 119);
     const cleaned = stripNonContent(html);
-    if (cleaned.length <= maxLen) return cleaned;
-    return cleaned.slice(0, maxLen).trim();
+    if (cleaned.length <= limit) return cleaned;
+
+    const slice = cleaned.slice(0, limit);
+    const lastSpace = slice.lastIndexOf(" ");
+    const cut = lastSpace > 0 ? slice.slice(0, lastSpace) : slice;
+    return cut.replace(/[.,;:\s-]+$/g, "").trim();
   });
 
   eleventyConfig.addFilter("plainText", (html = "") => {
@@ -411,3 +483,4 @@ export default function (eleventyConfig) {
     htmlTemplateEngine: "njk"
   };
 }
+
