@@ -1,10 +1,12 @@
-<div id="places-map" style="margin-bottom: 1.75rem; opacity: 0; pointer-events: none; transition: opacity 90ms ease-out;"></div>
+<div id="places-map" style="margin-bottom: 1.75rem; opacity: 0; pointer-events: none; transition: opacity 60ms ease-out;"></div>
 <p id="places-map-metrics" style="font-size: 0.85rem; opacity: 0.8; margin-top: -1rem; margin-bottom: 1.5rem;"></p>
 <section class="places-lat-index" aria-labelledby="places-lat-heading">
   <h2 id="places-lat-heading">Places north to south</h2>
   <div id="places-lat-links" class="places-lat-links"></div>
 </section>
 
+<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin="" />
+<link rel="preconnect" href="https://unpkg.com" crossorigin="" />
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="" />
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
 <script>
@@ -19,6 +21,8 @@
 
     // Switch map & popup language: "en" (English), "fr" (French), or "el" (Greek)
     const labelLang = "en";
+    const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
+    const STYLE_CACHE_KEY = "places-map-style-liberty-v1";
 
     const mapEl = document.getElementById("places-map");
     const metricsEl = document.getElementById("places-map-metrics");
@@ -29,12 +33,11 @@
       if (metricsEl) metricsEl.textContent = text;
     };
 
-    const revealMap = (source = "idle") => {
+    const revealMap = (source = "load") => {
       if (mapEl.dataset.revealed === "1") return;
       mapEl.dataset.revealed = "1";
       const totalMs = elapsedMs(tStart);
       const styleMs = tLoad !== null ? Math.round(tLoad - tStart) : null;
-      const idleMs = tIdle !== null ? Math.round(tIdle - tStart) : null;
       const initMs = Math.round(tMapInit - tStart);
 
       mapEl.dataset.renderMs = String(totalMs);
@@ -44,19 +47,9 @@
       setMetricsText(
         `Map render: ${totalMs} ms total` +
         ` (init: ${initMs} ms` +
-        `, style: ${styleMs !== null ? `${styleMs} ms` : "n/a"}` +
-        `, idle: ${idleMs !== null ? `${idleMs} ms` : "n/a"}` +
+        `, style/load: ${styleMs !== null ? `${styleMs} ms` : "n/a"}` +
         `, via ${source}${revealedBySafetyTimer ? ", safety timeout" : ""})`
       );
-
-      console.log("[places-map] Render timings (ms):", {
-        source,
-        timedOutAt5000ms: revealedBySafetyTimer,
-        scriptToMapInit: initMs,
-        toStyleLoad: styleMs,
-        toFirstIdle: idleMs,
-        totalToReveal: totalMs
-      });
     };
 
     const showFallbackMessage = (msg) => {
@@ -64,7 +57,6 @@
       mapEl.style.pointerEvents = "auto";
       mapEl.textContent = msg;
       setMetricsText(`Map render failed after ${elapsedMs(tStart)} ms.`);
-      console.warn(`[places-map] Fallback after ${elapsedMs(tStart)} ms: ${msg}`);
     };
 
     const getLocalizedPlaceName = (meta, fallbackId, lang = labelLang) => {
@@ -106,13 +98,15 @@
 
     latEntries.sort((a, b) => b.lat - a.lat);
     if (latListEl && latEntries.length) {
+      const frag = document.createDocumentFragment();
       latEntries.forEach((item, idx) => {
-        if (idx > 0) latListEl.append(" ");
+        if (idx > 0) frag.append(" ");
         const a = document.createElement("a");
         a.href = item.url;
         a.textContent = `${item.lat} ${item.placeName}`;
-        latListEl.appendChild(a);
+        frag.appendChild(a);
       });
+      latListEl.appendChild(frag);
     }
 
     if (!markers.length) {
@@ -131,10 +125,11 @@
       en: "name:en"
     };
 
-    const applyLabelsByLang = (map, lang = labelLang) => {
+    const applyLabelsAndStyles = (map, lang = labelLang) => {
       const normalized = String(lang || "en").toLowerCase();
       const nameProp = langFieldMap[normalized] || "name:en";
       const layers = map.getStyle()?.layers || [];
+
       for (const layer of layers) {
         if (layer.type === "symbol" && layer.layout && layer.layout["text-field"]) {
           map.setLayoutProperty(layer.id, "text-field", [
@@ -143,23 +138,41 @@
             ["get", "name:latin"],
             ["get", "name"]
           ]);
+        } else if (layer.type === "fill") {
+          const id = layer.id.toLowerCase();
+          const srcLayer = (layer["source-layer"] || "").toLowerCase();
+
+          if (id.includes("park") || id.includes("forest") || id.includes("wood") || srcLayer === "landcover") {
+            map.setPaintProperty(layer.id, "fill-opacity", 0.75);
+          } else if (id.includes("landuse") || id.includes("residential")) {
+            map.setPaintProperty(layer.id, "fill-opacity", 0.55);
+          } else if (id.includes("water") || srcLayer === "water") {
+            map.setPaintProperty(layer.id, "fill-color", "#DCEFFA");
+          }
         }
       }
     };
 
-    const tuneColors = (map) => {
-      const layers = map.getStyle()?.layers || [];
-      for (const layer of layers) {
-        if (layer.type !== "fill") continue;
-        const id = layer.id.toLowerCase();
-        const srcLayer = (layer["source-layer"] || "").toLowerCase();
+    // Load cached style JSON synchronously from localStorage when available so MapLibre starts immediately
+    const getCachedStyleOrUrl = () => {
+      try {
+        const cached = window.localStorage.getItem(STYLE_CACHE_KEY);
+        if (cached) return JSON.parse(cached);
+      } catch {}
 
-        if (id.includes("park") || id.includes("forest") || id.includes("wood") || srcLayer === "landcover") {
-          map.setPaintProperty(layer.id, "fill-opacity", 0.75);
-        } else if (id.includes("landuse") || id.includes("residential")) {
-          map.setPaintProperty(layer.id, "fill-opacity", 0.55);
-        }
-      }
+      // Fetch and cache for future visits in the background
+      fetch(STYLE_URL)
+        .then((res) => (res.ok ? res.text() : null))
+        .then((text) => {
+          if (text) {
+            try {
+              window.localStorage.setItem(STYLE_CACHE_KEY, text);
+            } catch {}
+          }
+        })
+        .catch(() => {});
+
+      return STYLE_URL;
     };
 
     try {
@@ -173,21 +186,30 @@
       const samePoint =
         Math.abs(sw.lng - ne.lng) < 1e-6 &&
         Math.abs(sw.lat - ne.lat) < 1e-6;
-      const center = samePoint
-        ? [sw.lng, sw.lat]
-        : [(sw.lng + ne.lng) / 2, (sw.lat + ne.lat) / 2];
 
       tMapInit = performance.now();
-      const map = new maplibregl.Map({
+      const mapOptions = {
         container: "places-map",
-        style: "https://tiles.openfreemap.org/styles/liberty",
-        center,
-        zoom: samePoint ? 7 : 2,
+        style: getCachedStyleOrUrl(),
         minZoom: 2,
         maxZoom: 7,
         scrollZoom: false,
         fadeDuration: 0
-      });
+      };
+
+      if (samePoint) {
+        mapOptions.center = [sw.lng, sw.lat];
+        mapOptions.zoom = 7;
+      } else {
+        // Initialize directly at the target viewport so MapLibre doesn't fetch zoom-2 tiles first
+        mapOptions.bounds = bounds;
+        mapOptions.fitBoundsOptions = {
+          padding: { top: 45, right: 45, bottom: 85, left: 45 },
+          maxZoom: 7
+        };
+      }
+
+      const map = new maplibregl.Map(mapOptions);
 
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 
@@ -241,63 +263,27 @@
           .addTo(map);
       }
 
-      const focusMarkers = () => {
-        map.resize();
-        if (bounds.isEmpty() || samePoint) return;
-        map.fitBounds(bounds, {
-          padding: { top: 45, right: 45, bottom: 85, left: 45 },
-          maxZoom: 7,
-          duration: 0
-        });
-      };
-
       const safetyTimer = window.setTimeout(() => {
         revealedBySafetyTimer = true;
         revealMap("safetyTimer");
-      }, 5000);
+      }, 2500);
 
+      // Reveal as soon as the style & initial viewport are ready instead of waiting for idle
       map.once("load", () => {
         tLoad = performance.now();
-        applyLabelsByLang(map, labelLang);
-        tuneColors(map);
+        applyLabelsAndStyles(map, labelLang);
+        window.clearTimeout(safetyTimer);
+        requestAnimationFrame(() => revealMap("load"));
+      });
 
-        const applyWaterStyle = (patternName) => {
-          const layers = map.getStyle()?.layers || [];
-          for (const layer of layers) {
-            if (layer.type === "fill" && (layer.id.toLowerCase().includes("water") || layer["source-layer"] === "water")) {
-              if (patternName) {
-                map.setPaintProperty(layer.id, "fill-pattern", patternName);
-              } else {
-                map.setPaintProperty(layer.id, "fill-color", "#9AD0EC");
-              }
-            }
-          }
-        };
-
-        const finishSetupAndWaitForIdle = () => {
-          focusMarkers();
-          map.once("idle", () => {
-            tIdle = performance.now();
-            window.clearTimeout(safetyTimer);
-            requestAnimationFrame(() => revealMap("idle"));
-          });
-        };
-
-        const img = new Image(64, 64);
-        img.onload = () => {
-          if (!map.hasImage("sea-pattern")) map.addImage("sea-pattern", img);
-          applyWaterStyle("sea-pattern");
-          finishSetupAndWaitForIdle();
-        };
-        img.onerror = () => {
-          applyWaterStyle(null);
-          finishSetupAndWaitForIdle();
-        };
-        img.src = "/sea.svg";
+      map.once("idle", () => {
+        tIdle = performance.now();
+        if (metricsEl && mapEl.dataset.revealed === "1") {
+          metricsEl.textContent += ` | full tile idle: ${Math.round(tIdle - tStart)} ms`;
+        }
       });
     } catch (err) {
       showFallbackMessage(`Map error: ${err?.message || err}`);
     }
   })();
 </script>
-
