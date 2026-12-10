@@ -41,9 +41,15 @@ function resolveSourceImage(src, pageInputPath) {
     return null;
   }
 
-  const pageDir = pageInputPath ? path.dirname(path.resolve(configDir, pageInputPath)) : configDir;
-  const localCandidate = path.resolve(pageDir, src);
-  if (fs.existsSync(localCandidate)) return localCandidate;
+  if (pageInputPath) {
+    const cwdPageDir = path.dirname(path.resolve(pageInputPath));
+    const cwdCandidate = path.resolve(cwdPageDir, src);
+    if (fs.existsSync(cwdCandidate)) return cwdCandidate;
+
+    const configPageDir = path.dirname(path.resolve(configDir, pageInputPath));
+    const configCandidate = path.resolve(configPageDir, src);
+    if (fs.existsSync(configCandidate)) return configCandidate;
+  }
 
   const fallbackArticlesCandidate = path.resolve(configDir, "articles", src);
   if (fs.existsSync(fallbackArticlesCandidate)) return fallbackArticlesCandidate;
@@ -53,11 +59,9 @@ function resolveSourceImage(src, pageInputPath) {
 
 export default function (eleventyConfig) {
   eleventyConfig.ignores.add("README.md");
+  eleventyConfig.ignores.add("eleventyblog_src/**");
+  eleventyConfig.ignores.add("mysite/**");
   eleventyConfig.addPassthroughCopy({ public: "/" });
-  eleventyConfig.addPassthroughCopy({
-    "node_modules/maplibre-gl/dist/maplibre-gl.css": "assets/maplibre/maplibre-gl.css",
-    "node_modules/maplibre-gl/dist/maplibre-gl.js": "assets/maplibre/maplibre-gl.js"
-  });
 
   eleventyConfig.addGlobalData("places_index", () => loadPlacesIndex());
 
@@ -187,8 +191,7 @@ export default function (eleventyConfig) {
 
   eleventyConfig.addCollection("articles", (collectionApi) => {
     return collectionApi
-      .getFilteredByGlob("articles/*.md")
-      .filter((item) => !item.page.inputPath.endsWith("index.md"))
+      .getFilteredByGlob("articles/*/*.md")
       .sort((a, b) => b.date - a.date);
   });
 
@@ -231,3 +234,4 @@ export default function (eleventyConfig) {
     htmlTemplateEngine: "njk"
   };
 }
+
