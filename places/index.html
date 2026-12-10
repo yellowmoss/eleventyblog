@@ -95,24 +95,44 @@
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
 <script>
   (() => {
+    const tStart = performance.now();
+    let tMapInit = tStart;
+    let tLoad = null;
+    let tIdle = null;
+    let revealedBySafetyTimer = false;
+
+    const elapsedMs = (since = tStart) => Math.round(performance.now() - since);
+
     // Switch map & popup language: "en" (English), "fr" (French), or "el" (Greek)
-    const labelLang = "el";
+    const labelLang = "en";
 
     const mapEl = document.getElementById("places-map");
     const latListEl = document.getElementById("places-lat-links");
     if (!mapEl) return;
 
-    const revealMap = () => {
+    const revealMap = (source = "idle") => {
       if (mapEl.dataset.revealed === "1") return;
       mapEl.dataset.revealed = "1";
+      const totalMs = elapsedMs(tStart);
+      mapEl.dataset.renderMs = String(totalMs);
       mapEl.style.opacity = "1";
       mapEl.style.pointerEvents = "auto";
+
+      console.log("[places-map] Render timings (ms):", {
+        source,
+        timedOutAt5000ms: revealedBySafetyTimer,
+        scriptToMapInit: Math.round(tMapInit - tStart),
+        toStyleLoad: tLoad !== null ? Math.round(tLoad - tStart) : null,
+        toFirstIdle: tIdle !== null ? Math.round(tIdle - tStart) : null,
+        totalToReveal: totalMs
+      });
     };
 
     const showFallbackMessage = (msg) => {
       mapEl.style.opacity = "1";
       mapEl.style.pointerEvents = "auto";
       mapEl.textContent = msg;
+      console.warn(`[places-map] Fallback after ${elapsedMs(tStart)} ms: ${msg}`);
     };
 
     const getLocalizedPlaceName = (meta, fallbackId, lang = labelLang) => {
@@ -225,6 +245,7 @@
         ? [sw.lng, sw.lat]
         : [(sw.lng + ne.lng) / 2, (sw.lat + ne.lat) / 2];
 
+      tMapInit = performance.now();
       const map = new maplibregl.Map({
         container: "places-map",
         style: "https://tiles.openfreemap.org/styles/liberty",
@@ -298,9 +319,13 @@
         });
       };
 
-      const safetyTimer = window.setTimeout(revealMap, 5000);
+      const safetyTimer = window.setTimeout(() => {
+        revealedBySafetyTimer = true;
+        revealMap("safetyTimer");
+      }, 5000);
 
       map.once("load", () => {
+        tLoad = performance.now();
         applyLabelsByLang(map, labelLang);
         tuneColors(map);
 
@@ -320,8 +345,9 @@
         const finishSetupAndWaitForIdle = () => {
           focusMarkers();
           map.once("idle", () => {
+            tIdle = performance.now();
             window.clearTimeout(safetyTimer);
-            requestAnimationFrame(revealMap);
+            requestAnimationFrame(() => revealMap("idle"));
           });
         };
 
@@ -342,6 +368,8 @@
     }
   })();
 </script>
+
+
 
 
     
