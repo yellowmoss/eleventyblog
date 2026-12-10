@@ -83,7 +83,7 @@ function extractFirstImageSrc(item) {
   return null;
 }
 
-async function createSquareThumbnail(src, item) {
+async function createSquareThumbnail(src, item, size = 120, suffix = "sq") {
   const sourceFile = resolveSourceImage(src, item.inputPath);
   if (!sourceFile || !item.outputPath) return null;
 
@@ -97,7 +97,7 @@ async function createSquareThumbnail(src, item) {
   fs.mkdirSync(outDir, { recursive: true });
 
   const metadata = await Image(sourceFile, {
-    widths: [120],
+    widths: [size],
     formats: [format],
     sharpOptions: {
       fit: "cover",
@@ -107,7 +107,7 @@ async function createSquareThumbnail(src, item) {
     sharpWebpOptions: { quality: 82 },
     outputDir: outDir,
     urlPath: urlBase,
-    filenameFormat: (_id, _src, width, fmt) => `${baseName}-${width}w-sq.${fmt}`
+    filenameFormat: (_id, _src, width, fmt) => `${baseName}-${width}w-${suffix}.${fmt}`
   });
 
   const variants = metadata[format] || metadata.jpeg || Object.values(metadata).flat();
@@ -247,10 +247,28 @@ export default function (eleventyConfig) {
     return updated;
   });
 
-  eleventyConfig.addCollection("articles", (collectionApi) => {
-    return collectionApi
+  eleventyConfig.addCollection("articles", async (collectionApi) => {
+    const thumbCache = new Map();
+    const items = collectionApi
       .getFilteredByGlob("articles/*/*.md")
       .sort((a, b) => b.date - a.date);
+
+    for (const item of items) {
+      let thumb240 = null;
+      const firstImgSrc = extractFirstImageSrc(item);
+      if (firstImgSrc) {
+        const cacheKey = `240::${item.inputPath}::${firstImgSrc}`;
+        if (thumbCache.has(cacheKey)) {
+          thumb240 = thumbCache.get(cacheKey);
+        } else {
+          thumb240 = await createSquareThumbnail(firstImgSrc, item, 240, "sq240");
+          thumbCache.set(cacheKey, thumb240);
+        }
+      }
+      item.data.thumb240 = thumb240;
+    }
+
+    return items;
   });
 
   eleventyConfig.addCollection("placesGrouped", async (collectionApi) => {
@@ -273,11 +291,11 @@ export default function (eleventyConfig) {
       let thumb = null;
       const firstImgSrc = extractFirstImageSrc(item);
       if (firstImgSrc) {
-        const cacheKey = `${item.inputPath}::${firstImgSrc}`;
+        const cacheKey = `120::${item.inputPath}::${firstImgSrc}`;
         if (thumbCache.has(cacheKey)) {
           thumb = thumbCache.get(cacheKey);
         } else {
-          thumb = await createSquareThumbnail(firstImgSrc, item);
+          thumb = await createSquareThumbnail(firstImgSrc, item, 120, "sq");
           thumbCache.set(cacheKey, thumb);
         }
       }
@@ -306,3 +324,4 @@ export default function (eleventyConfig) {
     htmlTemplateEngine: "njk"
   };
 }
+

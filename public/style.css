@@ -204,9 +204,29 @@ a:focus-visible {
 }
 
 .article-summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
   padding: 1.5rem 0 1.5rem 1.75rem;
   border-bottom: 1px solid var(--rule);
   background: url("/circle.svg") no-repeat 0 1.85rem / 0.85rem 0.85rem;
+}
+
+.article-thumb-link {
+  flex: 0 0 auto;
+}
+
+.article-thumb {
+  display: block;
+  width: 240px;
+  height: 240px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+.article-summary-content {
+  min-width: 0;
+  flex: 1;
 }
 
 .article-summary h2 {
@@ -354,3 +374,5 @@ main img.md-photo {
     max-height: 99dvh;
   }
 }
+
+
