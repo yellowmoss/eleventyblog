@@ -54,6 +54,10 @@ function resolveSourceImage(src, pageInputPath) {
 export default function (eleventyConfig) {
   eleventyConfig.ignores.add("README.md");
   eleventyConfig.addPassthroughCopy({ public: "/" });
+  eleventyConfig.addPassthroughCopy({
+    "node_modules/maplibre-gl/dist/maplibre-gl.css": "assets/maplibre/maplibre-gl.css",
+    "node_modules/maplibre-gl/dist/maplibre-gl.js": "assets/maplibre/maplibre-gl.js"
+  });
 
   eleventyConfig.addGlobalData("places_index", () => loadPlacesIndex());
 
