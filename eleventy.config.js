@@ -57,8 +57,51 @@ function resolveSourceImage(src, pageInputPath) {
   return null;
 }
 
+function extractFirstImageSrc(item) {
+  const rawContent = item.template?.frontMatter?.content || "";
+  const mdMatch = rawContent.match(/!\[[^\]]*\]\(\s*<?([^)\s]+)>?(?:\s+"[^"]*")?\s*\)/);
+  if (mdMatch?.[1]) return mdMatch[1].trim();
+
+  const htmlMatch = rawContent.match(/<img\b[^>]*\bsrc=["']([^"']+)["']/i);
+  if (htmlMatch?.[1]) return htmlMatch[1].trim();
+
+  return null;
+}
+
+async function createSquareThumbnail(src, item) {
+  const sourceFile = resolveSourceImage(src, item.inputPath);
+  if (!sourceFile || !item.outputPath) return null;
+
+  const ext = path.extname(sourceFile).toLowerCase() || ".jpg";
+  const baseName = path.basename(sourceFile, ext);
+  const format = ext === ".png" ? "png" : ext === ".webp" ? "webp" : "jpeg";
+
+  const outDir = path.dirname(item.outputPath);
+  const urlBase = item.url.endsWith("/") ? item.url : `${path.dirname(item.url)}/`;
+
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const metadata = await Image(sourceFile, {
+    widths: [120],
+    formats: [format],
+    sharpOptions: {
+      fit: "cover",
+      position: "centre"
+    },
+    sharpJpegOptions: { quality: 82 },
+    sharpWebpOptions: { quality: 82 },
+    outputDir: outDir,
+    urlPath: urlBase,
+    filenameFormat: (_id, _src, width, fmt) => `${baseName}-${width}w-sq.${fmt}`
+  });
+
+  const variants = metadata[format] || metadata.jpeg || Object.values(metadata).flat();
+  return variants[0]?.url || null;
+}
+
 export default function (eleventyConfig) {
   eleventyConfig.ignores.add("README.md");
+  eleventyConfig.ignores.add("eleventysite_src/**");
   eleventyConfig.ignores.add("eleventyblog_src/**");
   eleventyConfig.ignores.add("mysite/**");
   eleventyConfig.addPassthroughCopy({ public: "/" });
@@ -195,8 +238,10 @@ export default function (eleventyConfig) {
       .sort((a, b) => b.date - a.date);
   });
 
-  eleventyConfig.addCollection("placesGrouped", (collectionApi) => {
+  eleventyConfig.addCollection("placesGrouped", async (collectionApi) => {
     const grouped = {};
+    const thumbCache = new Map();
+
     for (const item of collectionApi.getAll()) {
       const rawPlace = item.data?.place;
       if (!rawPlace) continue;
@@ -210,9 +255,21 @@ export default function (eleventyConfig) {
         item.data.title ||
         item.fileSlug.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
+      let thumb = null;
+      const firstImgSrc = extractFirstImageSrc(item);
+      if (firstImgSrc) {
+        const cacheKey = `${item.inputPath}::${firstImgSrc}`;
+        if (thumbCache.has(cacheKey)) {
+          thumb = thumbCache.get(cacheKey);
+        } else {
+          thumb = await createSquareThumbnail(firstImgSrc, item);
+          thumbCache.set(cacheKey, thumb);
+        }
+      }
+
       for (const key of keys) {
         grouped[key] ??= [];
-        grouped[key].push({ title, url: item.url });
+        grouped[key].push({ title, url: item.url, thumb });
       }
     }
 
@@ -234,4 +291,3 @@ export default function (eleventyConfig) {
     htmlTemplateEngine: "njk"
   };
 }
-

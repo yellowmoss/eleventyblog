@@ -21,7 +21,7 @@
     const elapsedMs = (since = tStart) => Math.round(performance.now() - since);
 
     // Switch map & popup language: "en" (English), "fr" (French), or "el" (Greek)
-    const labelLang = "el";
+    const labelLang = "en";
     const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 
     const mapEl = document.getElementById("places-map");
@@ -73,6 +73,10 @@
     const groupedPages = {{ (collections.placesGrouped or {}) | dump | safe }};
     const rawEmbeddedStyle = {{ (mapStyle or null) | dump | safe }};
 
+    const placesByLowerKey = new Map(
+      Object.entries(placesIndex || {}).map(([k, v]) => [String(k).trim().toLowerCase(), v])
+    );
+
     // Trim heavy/detail layers from embedded style to cut style parsing & tile overhead
     const prepareStyle = (styleObj) => {
       if (!styleObj || typeof styleObj !== "object") return STYLE_URL;
@@ -106,8 +110,9 @@
     const latEntries = [];
 
     for (const [rawId, pages] of Object.entries(groupedPages)) {
-      const qid = String(rawId || "").trim().toUpperCase();
-      const meta = placesIndex[qid];
+      const normalizedKey = String(rawId || "").trim().toLowerCase();
+      const qid = normalizedKey.toUpperCase();
+      const meta = placesIndex[qid] || placesByLowerKey.get(normalizedKey);
       if (!meta || typeof meta.lat !== "number" || typeof meta.lon !== "number") continue;
 
       const popupName = getLocalizedPlaceName(meta, qid, labelLang);
@@ -249,6 +254,28 @@
         for (const p of place.pages || []) {
           const rowEl = document.createElement("div");
           rowEl.className = "popup-link";
+          rowEl.style.display = "flex";
+          rowEl.style.alignItems = "center";
+          rowEl.style.gap = "0.5rem";
+
+          if (p.thumb) {
+            const thumbLink = document.createElement("a");
+            thumbLink.href = p.url;
+            thumbLink.style.display = "inline-flex";
+            thumbLink.style.flex = "0 0 auto";
+
+            const thumbEl = document.createElement("img");
+            thumbEl.src = p.thumb;
+            thumbEl.alt = p.title;
+            thumbEl.width = 120;
+            thumbEl.height = 120;
+            thumbEl.loading = "lazy";
+            thumbEl.style.cssText =
+              "width: 60px; height: 60px; object-fit: cover; border-radius: 4px; display: block;";
+            thumbLink.appendChild(thumbEl);
+            rowEl.appendChild(thumbLink);
+          }
+
           const linkEl = document.createElement("a");
           linkEl.href = p.url;
           linkEl.textContent = p.title;
@@ -290,4 +317,3 @@
     }
   })();
 </script>
-
