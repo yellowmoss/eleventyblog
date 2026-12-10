@@ -7,6 +7,8 @@
 
 <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin="" />
 <link rel="preconnect" href="https://unpkg.com" crossorigin="" />
+<link rel="preload" as="style" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="" />
+<link rel="preload" as="script" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin="" />
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="" />
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
 <script>
@@ -22,7 +24,6 @@
     // Switch map & popup language: "en" (English), "fr" (French), or "el" (Greek)
     const labelLang = "en";
     const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
-    const STYLE_CACHE_KEY = "places-map-style-liberty-v1";
 
     const mapEl = document.getElementById("places-map");
     const metricsEl = document.getElementById("places-map-metrics");
@@ -71,6 +72,7 @@
 
     const placesIndex = {{ (places_index or {}) | dump | safe }};
     const groupedPages = {{ (collections.placesGrouped or {}) | dump | safe }};
+    const embeddedStyle = {{ (mapStyle or null) | dump | safe }};
 
     const prominentMountains = [
       { name: "Ben Nevis", elevationM: 1345, lat: 56.7969, lon: -5.0036 },
@@ -153,28 +155,6 @@
       }
     };
 
-    // Load cached style JSON synchronously from localStorage when available so MapLibre starts immediately
-    const getCachedStyleOrUrl = () => {
-      try {
-        const cached = window.localStorage.getItem(STYLE_CACHE_KEY);
-        if (cached) return JSON.parse(cached);
-      } catch {}
-
-      // Fetch and cache for future visits in the background
-      fetch(STYLE_URL)
-        .then((res) => (res.ok ? res.text() : null))
-        .then((text) => {
-          if (text) {
-            try {
-              window.localStorage.setItem(STYLE_CACHE_KEY, text);
-            } catch {}
-          }
-        })
-        .catch(() => {});
-
-      return STYLE_URL;
-    };
-
     try {
       const bounds = new maplibregl.LngLatBounds();
       for (const place of markers) {
@@ -190,7 +170,7 @@
       tMapInit = performance.now();
       const mapOptions = {
         container: "places-map",
-        style: getCachedStyleOrUrl(),
+        style: embeddedStyle && typeof embeddedStyle === "object" ? embeddedStyle : STYLE_URL,
         minZoom: 2,
         maxZoom: 7,
         scrollZoom: false,
@@ -201,7 +181,6 @@
         mapOptions.center = [sw.lng, sw.lat];
         mapOptions.zoom = 7;
       } else {
-        // Initialize directly at the target viewport so MapLibre doesn't fetch zoom-2 tiles first
         mapOptions.bounds = bounds;
         mapOptions.fitBoundsOptions = {
           padding: { top: 45, right: 45, bottom: 85, left: 45 },
@@ -268,7 +247,6 @@
         revealMap("safetyTimer");
       }, 2500);
 
-      // Reveal as soon as the style & initial viewport are ready instead of waiting for idle
       map.once("load", () => {
         tLoad = performance.now();
         applyLabelsAndStyles(map, labelLang);
