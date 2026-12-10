@@ -27,20 +27,11 @@
 </head>
 <body>
   <header>
-    <nav aria-label="Primary" class="site-nav" data-default-lang="{{ initialLang }}">
-      <div class="nav-primary-links">
-        {% for item in site.nav %}
-          {% if not loop.first %}<span class="nav-sep" aria-hidden="true">|</span>{% endif %}
-          <a href="{{ item.url }}"{% if page.url == item.url %} aria-current="page"{% endif %}>{{ item.name }}</a>
-        {% endfor %}
-      </div>
-      <div class="nav-lang-links" aria-label="Language selector">
-        <button type="button" class="lang-link" data-lang="en">English</button>
-        <span class="nav-sep" aria-hidden="true">|</span>
-        <button type="button" class="lang-link" data-lang="fr">Français</button>
-        <span class="nav-sep" aria-hidden="true">|</span>
-        <button type="button" class="lang-link" data-lang="el">Ελληνικά</button>
-      </div>
+    <nav aria-label="Primary">
+      {% for item in site.nav %}
+        {% if not loop.first %} | {% endif %}
+        <a href="{{ item.url }}"{% if page.url == item.url %} aria-current="page"{% endif %}>{{ item.name }}</a>
+      {% endfor %}
     </nav>
   </header>
 
@@ -74,54 +65,6 @@
     {% endif %}
   </main>
 
-  <script>
-    (() => {
-      const nav = document.querySelector(".site-nav[data-default-lang]");
-      const defaultLang = ["en", "fr", "el"].includes(nav?.dataset.defaultLang)
-        ? nav.dataset.defaultLang
-        : "en";
-      const storageKey = "siteLang";
-
-      const readLang = () => {
-        try {
-          const saved = (window.localStorage.getItem(storageKey) || "").toLowerCase();
-          if (["en", "fr", "el"].includes(saved)) return saved;
-        } catch (_) {}
-        return defaultLang;
-      };
-
-      let currentLang = readLang();
-
-      const syncButtons = (lang) => {
-        document.documentElement.lang = lang;
-        document.querySelectorAll(".lang-link[data-lang]").forEach((btn) => {
-          const active = btn.dataset.lang === lang;
-          btn.setAttribute("aria-pressed", active ? "true" : "false");
-          btn.classList.toggle("is-active", active);
-        });
-      };
-
-      window.getSiteLang = () => currentLang;
-      window.setSiteLang = (lang) => {
-        const next = ["en", "fr", "el"].includes(String(lang).toLowerCase())
-          ? String(lang).toLowerCase()
-          : defaultLang;
-        currentLang = next;
-        try {
-          window.localStorage.setItem(storageKey, next);
-        } catch (_) {}
-        syncButtons(next);
-        window.dispatchEvent(new CustomEvent("sitelangchange", { detail: { lang: next } }));
-      };
-
-      document.querySelectorAll(".lang-link[data-lang]").forEach((btn) => {
-        btn.addEventListener("click", () => window.setSiteLang(btn.dataset.lang));
-      });
-
-      syncButtons(currentLang);
-    })();
-  </script>
-
   <script src="https://cdn.jsdelivr.net/npm/glightbox/dist/js/glightbox.min.js" defer></script>
   <script defer>
     document.addEventListener("DOMContentLoaded", () => {
@@ -135,4 +78,5 @@
   </script>
 </body>
 </html>
+
 

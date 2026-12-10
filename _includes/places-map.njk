@@ -1,3 +1,32 @@
+<div class="places-map-toolbar">
+  <div class="map-lang-flags" role="group" aria-label="Map language">
+    <button type="button" class="flag-btn" data-lang="en" title="English" aria-label="English">
+      <svg viewBox="0 0 60 36" width="22" height="14" aria-hidden="true">
+        <rect width="60" height="36" fill="#012169"/>
+        <path d="M0,0 L60,36 M60,0 L0,36" stroke="#ffffff" stroke-width="6"/>
+        <path d="M0,0 L60,36 M60,0 L0,36" stroke="#C8102E" stroke-width="3"/>
+        <path d="M30,0 V36 M0,18 H60" stroke="#ffffff" stroke-width="10"/>
+        <path d="M30,0 V36 M0,18 H60" stroke="#C8102E" stroke-width="6"/>
+      </svg>
+    </button>
+    <button type="button" class="flag-btn" data-lang="fr" title="Français" aria-label="Français">
+      <svg viewBox="0 0 60 36" width="22" height="14" aria-hidden="true">
+        <rect width="20" height="36" x="0" fill="#002395"/>
+        <rect width="20" height="36" x="20" fill="#ffffff"/>
+        <rect width="20" height="36" x="40" fill="#ED2939"/>
+      </svg>
+    </button>
+    <button type="button" class="flag-btn" data-lang="el" title="Ελληνικά" aria-label="Ελληνικά">
+      <svg viewBox="0 0 54 36" width="22" height="14" aria-hidden="true">
+        <rect width="54" height="36" fill="#0D5EAF"/>
+        <path d="M0,6 H54 M0,14 H54 M0,22 H54 M0,30 H54" stroke="#ffffff" stroke-width="4"/>
+        <rect width="20" height="20" x="0" y="0" fill="#0D5EAF"/>
+        <path d="M10,0 V20 M0,10 H20" stroke="#ffffff" stroke-width="4"/>
+      </svg>
+    </button>
+  </div>
+</div>
+
 <div id="places-map" style="margin-bottom: 1.75rem; opacity: 0; pointer-events: none; transition: opacity 60ms ease-out;"></div>
 <p id="places-map-metrics" style="font-size: 0.85rem; opacity: 0.8; margin-top: -1rem; margin-bottom: 1.5rem;"></p>
 <section class="places-lat-index" aria-labelledby="places-lat-heading">
@@ -21,14 +50,34 @@
     const elapsedMs = (since = tStart) => Math.round(performance.now() - since);
 
     const configuredDefaultLang = {{ (mysiteConfig.defaultLang or 'en') | dump | safe }};
+    const storageKey = "placesMapLang";
+
     const normalizeLang = (val) => {
       const lower = String(val || "").trim().toLowerCase();
       return ["en", "fr", "el"].includes(lower) ? lower : "en";
     };
 
-    let labelLang =
-      (typeof window.getSiteLang === "function" && normalizeLang(window.getSiteLang())) ||
-      normalizeLang(configuredDefaultLang);
+    const readInitialLang = () => {
+      try {
+        const saved = window.localStorage.getItem(storageKey);
+        if (saved && ["en", "fr", "el"].includes(saved.toLowerCase())) {
+          return saved.toLowerCase();
+        }
+      } catch (_) {}
+      return normalizeLang(configuredDefaultLang);
+    };
+
+    let labelLang = readInitialLang();
+
+    const syncFlagButtons = (lang) => {
+      document.querySelectorAll(".map-lang-flags .flag-btn[data-lang]").forEach((btn) => {
+        const active = btn.dataset.lang === lang;
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+        btn.classList.toggle("is-active", active);
+      });
+    };
+
+    syncFlagButtons(labelLang);
 
     const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 
@@ -302,13 +351,19 @@
           .addTo(map);
       }
 
-      window.addEventListener("sitelangchange", (event) => {
-        const nextLang = normalizeLang(event.detail?.lang);
-        labelLang = nextLang;
-        placeMarkerRecords.forEach((rec) => rec.updatePopupTitle(labelLang));
-        if (map.isStyleLoaded()) {
-          applyLabelsAndStyles(map, labelLang);
-        }
+      document.querySelectorAll(".map-lang-flags .flag-btn[data-lang]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const nextLang = normalizeLang(btn.dataset.lang);
+          labelLang = nextLang;
+          try {
+            window.localStorage.setItem(storageKey, nextLang);
+          } catch (_) {}
+          syncFlagButtons(nextLang);
+          placeMarkerRecords.forEach((rec) => rec.updatePopupTitle(labelLang));
+          if (map.isStyleLoaded()) {
+            applyLabelsAndStyles(map, labelLang);
+          }
+        });
       });
 
       const safetyTimer = window.setTimeout(() => {
@@ -338,3 +393,4 @@
     }
   })();
 </script>
+

@@ -297,10 +297,12 @@ export default function (eleventyConfig) {
     const cleaned = stripNonContent(html);
     if (cleaned.length <= limit) return cleaned;
 
-    const slice = cleaned.slice(0, limit);
+    // Reserve 3 characters for "..." so total length stays <= 119
+    const textLimit = Math.max(1, limit - 3);
+    const slice = cleaned.slice(0, textLimit);
     const lastSpace = slice.lastIndexOf(" ");
     const cut = lastSpace > 0 ? slice.slice(0, lastSpace) : slice;
-    return cut.replace(/[.,;:\s-]+$/g, "").trim();
+    return `${cut.replace(/[.,;:\s-]+$/g, "").trim()}...`;
   });
 
   eleventyConfig.addFilter("plainText", (html = "") => {
