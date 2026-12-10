@@ -44,6 +44,8 @@
     "wordCount": wordCount,
     "inLanguage": site.lang or "en",
     "author": { "@type": "Person", "name": site.author.name, "url": site.author.url },
+    "datePublished": "{{ page.date | isoDate }}",
+    "dateModified": "{{ page.date | isoDate }}",
     "publisher": {
       "@type": "Organization",
       "name": site.publisher.name,

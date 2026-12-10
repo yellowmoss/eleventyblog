@@ -4,6 +4,65 @@ import Image from "@11ty/eleventy-img";
 import { DateTime } from "luxon";
 
 const configDir = path.dirname(new URL(import.meta.url).pathname);
+const buildTarget = (process.env.BUILD_TARGET || "private").toLowerCase();
+const isPublicBuild = buildTarget === "public";
+
+function parseArticleDate(rawDate) {
+  if (rawDate instanceof Date && !Number.isNaN(rawDate.getTime())) {
+    return rawDate;
+  }
+
+  if (typeof rawDate === "number" && Number.isInteger(rawDate)) {
+    const s = String(rawDate);
+    if (/^\d{8}$/.test(s)) {
+      const year = Number(s.slice(0, 4));
+      const month = Number(s.slice(4, 6));
+      const day = Number(s.slice(6, 8));
+      const d = new Date(Date.UTC(year, month - 1, day));
+      if (
+        d.getUTCFullYear() === year &&
+        d.getUTCMonth() === month - 1 &&
+        d.getUTCDate() === day
+      ) {
+        return d;
+      }
+    }
+    return null;
+  }
+
+  if (typeof rawDate === "string") {
+    const trimmed = rawDate.trim();
+    if (/^\d{8}$/.test(trimmed)) {
+      return parseArticleDate(Number(trimmed));
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      const [y, m, day] = trimmed.split("-").map(Number);
+      const d = new Date(Date.UTC(y, m - 1, day));
+      if (d.getUTCFullYear() === y && d.getUTCMonth() === m - 1 && d.getUTCDate() === day) {
+        return d;
+      }
+      return null;
+    }
+    const parsed = new Date(trimmed);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+
+  return null;
+}
+
+function isValidArticleData(data) {
+  if (!data) return false;
+  const hasTitle = typeof data.title === "string" && data.title.trim().length > 0;
+  const hasDate = Boolean(parseArticleDate(data.date));
+  const hasDraft = typeof data.draft === "boolean";
+  return hasTitle && hasDate && hasDraft;
+}
+
+function shouldIncludeInTarget(data) {
+  if (!isValidArticleData(data)) return false;
+  if (isPublicBuild && data.draft === true) return false;
+  return true;
+}
 
 function loadPlacesIndex() {
   const candidates = [
@@ -34,8 +93,12 @@ function resolveSourceImage(src, pageInputPath) {
   if (!src || /^https?:\/\//i.test(src)) return null;
 
   if (src.startsWith("/")) {
+    const cwdPublicCandidate = path.resolve("public", src.slice(1));
+    if (fs.existsSync(cwdPublicCandidate)) return cwdPublicCandidate;
+
     const publicCandidate = path.join(configDir, "public", src);
     if (fs.existsSync(publicCandidate)) return publicCandidate;
+
     const rootCandidate = path.join(configDir, src);
     if (fs.existsSync(rootCandidate)) return rootCandidate;
     return null;
@@ -83,8 +146,27 @@ function extractFirstImageSrc(item) {
   return null;
 }
 
-async function createSquareThumbnail(src, item, size = 120, suffix = "sq") {
-  const sourceFile = resolveSourceImage(src, item.inputPath);
+function resolveFallbackSquareImage() {
+  const candidates = [
+    path.resolve("public/fallback-240.jpg"),
+    path.join(configDir, "public/fallback-240.jpg"),
+    path.resolve("public/default-thumb.jpg"),
+    path.join(configDir, "public/default-thumb.jpg"),
+    path.resolve("public/banner.svg"),
+    path.join(configDir, "public/banner.svg")
+  ];
+
+  for (const filePath of candidates) {
+    if (fs.existsSync(filePath)) return filePath;
+  }
+  return null;
+}
+
+async function createSquareThumbnail(src, item, size = 120, suffix = "sq", useFallback = false) {
+  let sourceFile = src ? resolveSourceImage(src, item.inputPath) : null;
+  if (!sourceFile && useFallback) {
+    sourceFile = resolveFallbackSquareImage();
+  }
   if (!sourceFile || !item.outputPath) return null;
 
   const ext = path.extname(sourceFile).toLowerCase() || ".jpg";
@@ -124,13 +206,15 @@ export default function (eleventyConfig) {
   eleventyConfig.addGlobalData("places_index", () => loadPlacesIndex());
 
   eleventyConfig.addFilter("isoDate", (dateObj) => {
-    if (!dateObj) return "";
-    return DateTime.fromJSDate(new Date(dateObj), { zone: "utc" }).toISO();
+    const parsed = parseArticleDate(dateObj);
+    if (!parsed) return "";
+    return DateTime.fromJSDate(parsed, { zone: "utc" }).toISO();
   });
 
   eleventyConfig.addFilter("readableDate", (dateObj) => {
-    if (!dateObj) return "";
-    return DateTime.fromJSDate(new Date(dateObj), { zone: "utc" }).toFormat("d LLL yyyy");
+    const parsed = parseArticleDate(dateObj);
+    if (!parsed) return "";
+    return DateTime.fromJSDate(parsed, { zone: "utc" }).toFormat("d LLL yyyy");
   });
 
   eleventyConfig.addFilter("dictmerge", (a, b) => ({ ...a, ...b }));
@@ -249,26 +333,25 @@ export default function (eleventyConfig) {
 
   eleventyConfig.addCollection("articles", async (collectionApi) => {
     const thumbCache = new Map();
-    const items = collectionApi
+    const validItems = collectionApi
       .getFilteredByGlob("articles/*/*.md")
-      .sort((a, b) => b.date - a.date);
+      .filter((item) => shouldIncludeInTarget(item.data))
+      .sort((a, b) => parseArticleDate(b.data.date) - parseArticleDate(a.data.date));
 
-    for (const item of items) {
+    for (const item of validItems) {
       let thumb240 = null;
       const firstImgSrc = extractFirstImageSrc(item);
-      if (firstImgSrc) {
-        const cacheKey = `240::${item.inputPath}::${firstImgSrc}`;
-        if (thumbCache.has(cacheKey)) {
-          thumb240 = thumbCache.get(cacheKey);
-        } else {
-          thumb240 = await createSquareThumbnail(firstImgSrc, item, 240, "sq240");
-          thumbCache.set(cacheKey, thumb240);
-        }
+      const cacheKey = `240::${item.inputPath}::${firstImgSrc || "__fallback__"}`;
+      if (thumbCache.has(cacheKey)) {
+        thumb240 = thumbCache.get(cacheKey);
+      } else {
+        thumb240 = await createSquareThumbnail(firstImgSrc, item, 240, "sq240", true);
+        thumbCache.set(cacheKey, thumb240);
       }
       item.data.thumb240 = thumb240;
     }
 
-    return items;
+    return validItems;
   });
 
   eleventyConfig.addCollection("placesGrouped", async (collectionApi) => {
@@ -276,6 +359,9 @@ export default function (eleventyConfig) {
     const thumbCache = new Map();
 
     for (const item of collectionApi.getAll()) {
+      const isArticle = item.inputPath?.replace(/\\/g, "/").includes("/articles/");
+      if (isArticle && !shouldIncludeInTarget(item.data)) continue;
+
       const rawPlace = item.data?.place;
       if (!rawPlace) continue;
 
@@ -283,6 +369,7 @@ export default function (eleventyConfig) {
         .split(",")
         .map((s) => s.trim().toLowerCase())
         .filter(Boolean);
+      if (!keys.length) continue;
 
       const title =
         item.data.title ||
@@ -295,7 +382,7 @@ export default function (eleventyConfig) {
         if (thumbCache.has(cacheKey)) {
           thumb = thumbCache.get(cacheKey);
         } else {
-          thumb = await createSquareThumbnail(firstImgSrc, item, 120, "sq");
+          thumb = await createSquareThumbnail(firstImgSrc, item, 120, "sq", false);
           thumbCache.set(cacheKey, thumb);
         }
       }
@@ -324,4 +411,3 @@ export default function (eleventyConfig) {
     htmlTemplateEngine: "njk"
   };
 }
-
