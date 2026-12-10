@@ -44,8 +44,12 @@ function loadMysiteConfig() {
   const candidates = [
     path.resolve("_data/mysiteConfig.json"),
     path.resolve("site-config.json"),
-    path.join(configDir, "_data/mysiteConfig.json")
+    path.join(configDir, "_data/mysiteConfig.json"),
+    path.join(configDir, "site-config.json"),
+    path.resolve("mysite/site-config.json"),
+    path.resolve("mysite/_data/mysiteConfig.json")
   ];
+
   for (const filePath of candidates) {
     if (fs.existsSync(filePath)) {
       try {
@@ -56,14 +60,18 @@ function loadMysiteConfig() {
   return { defaultLang: "en", bannerColor: "skyblue" };
 }
 
-function writeBannerSvg(outputDir, rawColor) {
+function buildBannerSvg(rawColor) {
   const fill = sanitizeBannerColor(rawColor);
-  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='44' height='44' viewBox='0 0 200 200'>
+  return `<svg xmlns='http://www.w3.org/2000/svg'  width='44' height='44' viewBox='0 0 200 200'>
 <rect fill='#ffffff' width='200' height='200'/>
-<polygon fill='${fill}' fill-opacity='1' points='100 0 0 100 100 100 100 200 200 100 200 0'/></svg>
+<polygon  fill='${fill}' fill-opacity='1' points='100 0 0 100 100 100 100 200 200 100 200 0'/></svg>
 `;
+}
+
+function writeBannerSvg(outputDir, rawColor) {
+  if (!outputDir) return;
   fs.mkdirSync(outputDir, { recursive: true });
-  fs.writeFileSync(path.join(outputDir, "banner.svg"), svg, "utf8");
+  fs.writeFileSync(path.join(outputDir, "banner.svg"), buildBannerSvg(rawColor), "utf8");
 }
 
 function parseArticleDate(rawDate) {
@@ -211,8 +219,8 @@ function resolveFallbackSquareImage() {
     path.join(configDir, "public/fallback-240.jpg"),
     path.resolve("public/default-thumb.jpg"),
     path.join(configDir, "public/default-thumb.jpg"),
-    path.resolve("public/banner.svg"),
-    path.join(configDir, "public/banner.svg")
+    path.resolve("public/circle.svg"),
+    path.join(configDir, "public/circle.svg")
   ];
 
   for (const filePath of candidates) {
@@ -267,8 +275,11 @@ export default function (eleventyConfig) {
   eleventyConfig.addGlobalData("places_index", () => loadPlacesIndex());
   eleventyConfig.addGlobalData("mysiteConfig", mysiteConfig);
 
-  eleventyConfig.on("eleventy.after", ({ dir }) => {
-    const outDir = dir?.output || "_site";
+  eleventyConfig.on("eleventy.after", ({ dir, results }) => {
+    const outDir =
+      dir?.output ||
+      (results?.[0]?.outputPath ? path.dirname(path.dirname(results[0].outputPath)) : null) ||
+      path.resolve("_site");
     writeBannerSvg(outDir, mysiteConfig.bannerColor);
   });
 
@@ -297,7 +308,6 @@ export default function (eleventyConfig) {
     const cleaned = stripNonContent(html);
     if (cleaned.length <= limit) return cleaned;
 
-    // Reserve 3 characters for "..." so total length stays <= 119
     const textLimit = Math.max(1, limit - 3);
     const slice = cleaned.slice(0, textLimit);
     const lastSpace = slice.lastIndexOf(" ");
@@ -485,4 +495,3 @@ export default function (eleventyConfig) {
     htmlTemplateEngine: "njk"
   };
 }
-
