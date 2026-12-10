@@ -46,8 +46,9 @@ function loadMysiteConfig() {
     path.resolve("site-config.json"),
     path.join(configDir, "_data/mysiteConfig.json"),
     path.join(configDir, "site-config.json"),
+    path.resolve("../site-config.json"),
     path.resolve("mysite/site-config.json"),
-    path.resolve("mysite/_data/mysiteConfig.json")
+    path.join(configDir, "../site-config.json")
   ];
 
   for (const filePath of candidates) {
@@ -270,6 +271,9 @@ export default function (eleventyConfig) {
   eleventyConfig.ignores.add("eleventysite_src/**");
   eleventyConfig.ignores.add("eleventyblog_src/**");
   eleventyConfig.ignores.add("mysite/**");
+  eleventyConfig.ignores.add("_site/**");
+  eleventyConfig.ignores.add("_site_public/**");
+  eleventyConfig.ignores.add("_site_private/**");
   eleventyConfig.addPassthroughCopy({ public: "/" });
 
   eleventyConfig.addGlobalData("places_index", () => loadPlacesIndex());

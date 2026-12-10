@@ -1,3 +1,5 @@
+const isPublicBuild = (process.env.BUILD_TARGET || "private").toLowerCase() === "public";
+
 function parseArticleDate(rawDate) {
   if (rawDate instanceof Date && !Number.isNaN(rawDate.getTime())) {
     return rawDate;
@@ -62,7 +64,10 @@ export default {
       if (!isArticleValid(data)) {
         return false;
       }
-      const slug = data.page?.filePathStem?.split("/")[1];
+      if (isPublicBuild && data.draft === true) {
+        return false;
+      }
+      const slug = data.page?.fileSlug || data.page?.filePathStem?.split("/")[2];
       if (!slug) return false;
       return `/articles/${slug}/index.html`;
     }
