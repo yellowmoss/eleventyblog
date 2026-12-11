@@ -152,8 +152,8 @@
         minZoom: 2,
         maxZoom: 4,
         scrollWheelZoom: false,
-        maxBounds: mapBounds.pad(0.05),
-        maxBoundsViscosity: 0.8
+        maxBounds: mapBounds,
+        maxBoundsViscosity: 1.0
       });
 
       if (markerBounds.isValid() && !markerBounds.getSouthWest().equals(markerBounds.getNorthEast())) {
