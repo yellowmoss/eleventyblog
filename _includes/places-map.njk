@@ -27,24 +27,20 @@
   </div>
 </div>
 
-<div id="places-map" style="margin-bottom: 1.75rem; opacity: 0; pointer-events: none; transition: opacity 60ms ease-out;"></div>
+<div id="places-map" style="height: 460px; margin-bottom: 1.75rem; opacity: 0; pointer-events: none; transition: opacity 60ms ease-out;"></div>
 <p id="places-map-metrics" style="font-size: 0.85rem; opacity: 0.8; margin-top: -1rem; margin-bottom: 1.5rem;"></p>
 <section class="places-lat-index" aria-labelledby="places-lat-heading">
   <h2 id="places-lat-heading">Places north to south</h2>
   <div id="places-lat-links" class="places-lat-links"></div>
 </section>
 
-<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin="" />
-<link rel="preconnect" href="https://unpkg.com" crossorigin="" />
-<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="" />
-<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <script>
   (() => {
     const tStart = performance.now();
     let tMapInit = tStart;
-    let tStyleLoad = null;
-    let tRender = null;
-    let tIdle = null;
+    let tFirstTile = null;
     let revealedBySafetyTimer = false;
 
     const elapsedMs = (since = tStart) => Math.round(performance.now() - since);
@@ -80,7 +76,10 @@
 
     syncFlagButtons(labelLang);
 
-    const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
+    const TILE_URL = "./tiles/{z}/{x}/{y}.png";
+    const TOP_LAT = 80.69;
+    const BOTTOM_LAT = -76.81;
+    const PX_PER_DEG_Z4 = 8192 / 360;
 
     const mapEl = document.getElementById("places-map");
     const metricsEl = document.getElementById("places-map-metrics");
@@ -91,12 +90,12 @@
       if (metricsEl) metricsEl.textContent = text;
     };
 
-    const revealMap = (source = "render") => {
+    const revealMap = (source = "tiles") => {
       if (mapEl.dataset.revealed === "1") return;
       mapEl.dataset.revealed = "1";
       const totalMs = elapsedMs(tStart);
-      const styleMs = tStyleLoad !== null ? Math.round(tStyleLoad - tStart) : null;
       const initMs = Math.round(tMapInit - tStart);
+      const tileMs = tFirstTile !== null ? Math.round(tFirstTile - tStart) : null;
 
       mapEl.dataset.renderMs = String(totalMs);
       mapEl.style.opacity = "1";
@@ -105,7 +104,7 @@
       setMetricsText(
         `Map render: ${totalMs} ms total` +
         ` (init: ${initMs} ms` +
-        `, style.load: ${styleMs !== null ? `${styleMs} ms` : "n/a"}` +
+        `, first tile: ${tileMs !== null ? `${tileMs} ms` : "n/a"}` +
         `, via ${source}${revealedBySafetyTimer ? ", safety timeout" : ""})`
       );
     };
@@ -129,30 +128,10 @@
 
     const placesIndex = {{ (places_index or {}) | dump | safe }};
     const groupedPages = {{ (collections.placesGrouped or {}) | dump | safe }};
-    const rawEmbeddedStyle = {{ (mapStyle or null) | dump | safe }};
 
     const placesByLowerKey = new Map(
       Object.entries(placesIndex || {}).map(([k, v]) => [String(k).trim().toLowerCase(), v])
     );
-
-    const prepareStyle = (styleObj) => {
-      if (!styleObj || typeof styleObj !== "object") return STYLE_URL;
-
-      const copy = { ...styleObj };
-      delete copy.sprite;
-
-      if (Array.isArray(copy.layers)) {
-        copy.layers = copy.layers.filter((layer) => {
-          const id = String(layer.id || "").toLowerCase();
-          const srcLayer = String(layer["source-layer"] || "").toLowerCase();
-          if (srcLayer === "building" || id.includes("building") || id.includes("poi") || id.includes("housenumber")) {
-            return false;
-          }
-          return true;
-        });
-      }
-      return copy;
-    };
 
     const prominentMountains = [
       { name: "Ben Nevis", elevationM: 1345, lat: 56.7969, lon: -5.0036 },
@@ -171,134 +150,106 @@
       if (!meta || typeof meta.lat !== "number" || typeof meta.lon !== "number") continue;
 
       const popupName = getLocalizedPlaceName(meta, qid, labelLang);
-      const indexName = getLocalizedPlaceName(meta, qid, labelLang);
       markers.push({ id: qid, name: popupName, lat: meta.lat, lon: meta.lon, pages });
 
       for (const p of pages) {
-        latEntries.push({ lat: meta.lat, placeName: indexName, title: p.title, url: p.url });
+        latEntries.push({
+          lat: meta.lat,
+          qid,
+          title: p.title,
+          url: p.url
+        });
       }
     }
 
     latEntries.sort((a, b) => b.lat - a.lat);
-    if (latListEl && latEntries.length) {
+
+    const renderLatIndex = (lang = labelLang) => {
+      if (!latListEl || !latEntries.length) return;
+      latListEl.textContent = "";
       const frag = document.createDocumentFragment();
       latEntries.forEach((item, idx) => {
         if (idx > 0) frag.append(" ");
+        const meta = placesIndex[item.qid] || placesByLowerKey.get(item.qid.toLowerCase());
+        const placeName = getLocalizedPlaceName(meta, item.qid, lang);
         const a = document.createElement("a");
         a.href = item.url;
-        a.textContent = `${item.lat} ${item.placeName}`;
+        a.textContent = `${item.lat} ${placeName}`;
         frag.appendChild(a);
       });
       latListEl.appendChild(frag);
-    }
+    };
+
+    renderLatIndex(labelLang);
 
     if (!markers.length) {
       showFallbackMessage("No place coordinates matched in places_index.json.");
       return;
     }
 
-    if (typeof maplibregl === "undefined") {
-      showFallbackMessage("Map library did not load (check network, ad blockers, or Content-Security-Policy).");
+    if (typeof L === "undefined") {
+      showFallbackMessage("Leaflet did not load (check network, ad blockers, or Content-Security-Policy).");
       return;
     }
 
-    const langFieldMap = {
-      el: "name:el",
-      fr: "name:fr",
-      en: "name:en"
-    };
-
-    const applyLabelsAndStyles = (map, lang = labelLang) => {
-      const normalized = normalizeLang(lang);
-      const nameProp = langFieldMap[normalized] || "name:en";
-      const layers = map.getStyle()?.layers || [];
-
-      for (const layer of layers) {
-        if (layer.type === "symbol" && layer.layout && layer.layout["text-field"]) {
-          map.setLayoutProperty(layer.id, "text-field", [
-            "coalesce",
-            ["get", nameProp],
-            ["get", "name:latin"],
-            ["get", "name"]
-          ]);
-        } else if (layer.type === "fill") {
-          const id = layer.id.toLowerCase();
-          const srcLayer = (layer["source-layer"] || "").toLowerCase();
-
-          if (id.includes("park") || id.includes("forest") || id.includes("wood") || srcLayer === "landcover") {
-            map.setPaintProperty(layer.id, "fill-opacity", 0.75);
-          } else if (id.includes("landuse") || id.includes("residential")) {
-            map.setPaintProperty(layer.id, "fill-opacity", 0.55);
-          } else if (id.includes("water") || srcLayer === "water") {
-            map.setPaintProperty(layer.id, "fill-color", "#DCEFFA");
-          }
-        }
-      }
-    };
-
     try {
-      const bounds = new maplibregl.LngLatBounds();
-      for (const place of markers) {
-        bounds.extend([place.lon, place.lat]);
-      }
+      const EquirectangularCropped = L.extend({}, L.CRS, {
+        code: "EQUIRECTANGULAR:CROPPED",
+        projection: L.Projection.LonLat,
+        transformation: new L.Transformation(
+          PX_PER_DEG_Z4,
+          180,
+          -PX_PER_DEG_Z4,
+          TOP_LAT
+        ),
+        scale: function (zoom) {
+          return 256 * Math.pow(2, zoom - 3);
+        },
+        zoom: function (scale) {
+          return Math.log(scale / 256) / Math.LN2 + 3;
+        },
+        infinite: false
+      });
 
-      const sw = bounds.getSouthWest();
-      const ne = bounds.getNorthEast();
-      const samePoint =
-        Math.abs(sw.lng - ne.lng) < 1e-6 &&
-        Math.abs(sw.lat - ne.lat) < 1e-6;
+      const mapBounds = L.latLngBounds(
+        [BOTTOM_LAT, -180],
+        [TOP_LAT, 180]
+      );
 
       tMapInit = performance.now();
-      const mapOptions = {
-        container: "places-map",
-        style: prepareStyle(rawEmbeddedStyle),
+      const map = L.map("places-map", {
+        crs: EquirectangularCropped,
         minZoom: 2,
-        maxZoom: 7,
-        scrollZoom: false,
-        fadeDuration: 0
-      };
+        maxZoom: 4,
+        scrollWheelZoom: false,
+        maxBounds: mapBounds.pad(0.05),
+        maxBoundsViscosity: 0.8
+      });
 
-      if (samePoint) {
-        mapOptions.center = [sw.lng, sw.lat];
-        mapOptions.zoom = 7;
-      } else {
-        mapOptions.bounds = bounds;
-        mapOptions.fitBoundsOptions = {
-          padding: { top: 45, right: 45, bottom: 85, left: 45 },
-          maxZoom: 7
-        };
-      }
+      const tileLayer = L.tileLayer(TILE_URL, {
+        minZoom: 2,
+        maxZoom: 4,
+        tileSize: 256,
+        noWrap: true,
+        bounds: mapBounds
+      }).addTo(map);
 
-      const map = new maplibregl.Map(mapOptions);
       const placeMarkerRecords = [];
 
-      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-
       for (const mtn of prominentMountains) {
-        const el = document.createElement("div");
-        el.className = "mountain-marker";
-        el.title = `${mtn.name} (${mtn.elevationM} m)`;
-        el.style.cssText = [
-          "width: 0; height: 0;",
-          "border-left: 6px solid transparent;",
-          "border-right: 6px solid transparent;",
-          "border-bottom: 10px solid #4A5568;",
-          "cursor: pointer;"
-        ].join(" ");
+        const icon = L.divIcon({
+          className: "mountain-marker",
+          html: '<div style="width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:10px solid #4A5568;cursor:pointer;"></div>',
+          iconSize: [12, 10],
+          iconAnchor: [6, 10]
+        });
 
-        const popup = new maplibregl.Popup({ offset: 12 }).setHTML(
-          `<strong>${mtn.name}</strong><div>${mtn.elevationM.toLocaleString()} m</div>`
-        );
-
-        new maplibregl.Marker({ element: el, anchor: "bottom" })
-          .setLngLat([mtn.lon, mtn.lat])
-          .setPopup(popup)
+        L.marker([mtn.lat, mtn.lon], { icon, title: `${mtn.name} (${mtn.elevationM} m)` })
+          .bindPopup(`<strong>${mtn.name}</strong><div>${mtn.elevationM.toLocaleString()} m</div>`, { offset: [0, -8] })
           .addTo(map);
       }
 
       for (const place of markers) {
-        const lngLat = [place.lon, place.lat];
-
         const popupBody = document.createElement("div");
         popupBody.className = "place-popup-body";
 
@@ -345,11 +296,29 @@
         };
         placeMarkerRecords.push({ updatePopupTitle });
 
-        const popup = new maplibregl.Popup({ offset: 25 }).setDOMContent(popupBody);
-        new maplibregl.Marker({ color: "#E5853B" })
-          .setLngLat(lngLat)
-          .setPopup(popup)
+        L.circleMarker([place.lat, place.lon], {
+          radius: 7,
+          color: "#ffffff",
+          weight: 2,
+          fillColor: "#E5853B",
+          fillOpacity: 1
+        })
+          .bindPopup(popupBody)
           .addTo(map);
+      }
+
+      const markerBounds = L.latLngBounds(markers.map((m) => [m.lat, m.lon]));
+      if (markerBounds.isValid()) {
+        if (markerBounds.getSouthWest().equals(markerBounds.getNorthEast())) {
+          map.setView(markerBounds.getCenter(), 4);
+        } else {
+          map.fitBounds(markerBounds, {
+            padding: [45, 45],
+            maxZoom: 4
+          });
+        }
+      } else {
+        map.fitBounds(mapBounds);
       }
 
       document.querySelectorAll(".map-lang-flags .flag-btn[data-lang]").forEach((btn) => {
@@ -361,9 +330,7 @@
           } catch (_) {}
           syncFlagButtons(nextLang);
           placeMarkerRecords.forEach((rec) => rec.updatePopupTitle(labelLang));
-          if (map.isStyleLoaded()) {
-            applyLabelsAndStyles(map, labelLang);
-          }
+          renderLatIndex(labelLang);
         });
       });
 
@@ -372,21 +339,15 @@
         revealMap("safetyTimer");
       }, 2500);
 
-      map.once("style.load", () => {
-        tStyleLoad = performance.now();
-        applyLabelsAndStyles(map, labelLang);
-      });
-
-      map.once("render", () => {
-        if (!tRender) tRender = performance.now();
+      tileLayer.once("tileload", () => {
+        if (!tFirstTile) tFirstTile = performance.now();
         window.clearTimeout(safetyTimer);
-        revealMap("render");
+        revealMap("tileload");
       });
 
-      map.once("idle", () => {
-        tIdle = performance.now();
+      tileLayer.once("load", () => {
         if (metricsEl && mapEl.dataset.revealed === "1") {
-          metricsEl.textContent += ` | full tile idle: ${Math.round(tIdle - tStart)} ms`;
+          metricsEl.textContent += ` | tiles loaded: ${elapsedMs(tStart)} ms`;
         }
       });
     } catch (err) {
@@ -394,4 +355,3 @@
     }
   })();
 </script>
-
