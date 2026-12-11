@@ -1,41 +1,12 @@
-<div class="places-map-toolbar">
-  <div class="map-lang-flags" role="group" aria-label="Map language">
-    <button type="button" class="flag-btn" data-lang="en" title="English" aria-label="English">
-      <svg viewBox="0 0 60 36" width="22" height="14" aria-hidden="true">
-        <rect width="60" height="36" fill="#012169"/>
-        <path d="M0,0 L60,36 M60,0 L0,36" stroke="#ffffff" stroke-width="6"/>
-        <path d="M0,0 L60,36 M60,0 L0,36" stroke="#C8102E" stroke-width="3"/>
-        <path d="M30,0 V36 M0,18 H60" stroke="#ffffff" stroke-width="10"/>
-        <path d="M30,0 V36 M0,18 H60" stroke="#C8102E" stroke-width="6"/>
-      </svg>
-    </button>
-    <button type="button" class="flag-btn" data-lang="fr" title="Français" aria-label="Français">
-      <svg viewBox="0 0 60 36" width="22" height="14" aria-hidden="true">
-        <rect width="20" height="36" x="0" fill="#002395"/>
-        <rect width="20" height="36" x="20" fill="#ffffff"/>
-        <rect width="20" height="36" x="40" fill="#ED2939"/>
-      </svg>
-    </button>
-    <button type="button" class="flag-btn" data-lang="el" title="Ελληνικά" aria-label="Ελληνικά">
-      <svg viewBox="0 0 54 36" width="22" height="14" aria-hidden="true">
-        <rect width="54" height="36" fill="#0D5EAF"/>
-        <path d="M0,6 H54 M0,14 H54 M0,22 H54 M0,30 H54" stroke="#ffffff" stroke-width="4"/>
-        <rect width="20" height="20" x="0" y="0" fill="#0D5EAF"/>
-        <path d="M10,0 V20 M0,10 H20" stroke="#ffffff" stroke-width="4"/>
-      </svg>
-    </button>
-  </div>
-</div>
-
-<div id="places-map" style="height: 460px; margin-bottom: 1.75rem; opacity: 0; pointer-events: none; transition: opacity 60ms ease-out;"></div>
+<div id="places-map" style="height: 460px; margin-bottom: 1.75rem; opacity: 0; pointer-events: none;"></div>
 <p id="places-map-metrics" style="font-size: 0.85rem; opacity: 0.8; margin-top: -1rem; margin-bottom: 1.5rem;"></p>
 <section class="places-lat-index" aria-labelledby="places-lat-heading">
   <h2 id="places-lat-heading">Places north to south</h2>
   <div id="places-lat-links" class="places-lat-links"></div>
 </section>
 
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<link rel="stylesheet" href="/leaflet.css" />
+<script src="/leaflet.js"></script>
 <script>
   (() => {
     const tStart = performance.now();
@@ -44,37 +15,6 @@
     let revealedBySafetyTimer = false;
 
     const elapsedMs = (since = tStart) => Math.round(performance.now() - since);
-
-    const configuredDefaultLang = {{ (mysiteConfig.defaultLang or 'en') | dump | safe }};
-    const storageKey = "placesMapLang";
-
-    const normalizeLang = (val) => {
-      const lower = String(val || "").trim().toLowerCase();
-      return ["en", "fr", "el"].includes(lower) ? lower : "en";
-    };
-
-    const readInitialLang = () => {
-      const configLang = normalizeLang(configuredDefaultLang);
-      try {
-        const saved = window.localStorage.getItem(storageKey);
-        if (saved && ["en", "fr", "el"].includes(saved.toLowerCase())) {
-          return saved.toLowerCase();
-        }
-      } catch (_) {}
-      return configLang;
-    };
-
-    let labelLang = readInitialLang();
-
-    const syncFlagButtons = (lang) => {
-      document.querySelectorAll(".map-lang-flags .flag-btn[data-lang]").forEach((btn) => {
-        const active = btn.dataset.lang === lang;
-        btn.setAttribute("aria-pressed", active ? "true" : "false");
-        btn.classList.toggle("is-active", active);
-      });
-    };
-
-    syncFlagButtons(labelLang);
 
     // If served under a GitHub Pages repo subpath (e.g. /mysite/), change to "/mysite/tiles/{z}/{x}/{y}.png"
     const TILE_URL = "/tiles/{z}/{x}/{y}.png";
@@ -117,14 +57,8 @@
       setMetricsText(`Map render failed after ${elapsedMs(tStart)} ms.`);
     };
 
-    const getLocalizedPlaceName = (meta, fallbackId, lang = labelLang) => {
-      const normalized = normalizeLang(lang);
-      return (
-        meta?.names?.[normalized] ||
-        meta?.names?.en ||
-        meta?.name ||
-        fallbackId
-      );
+    const getPlaceName = (meta, fallbackId) => {
+      return meta?.names?.en || meta?.name || fallbackId;
     };
 
     const placesIndex = {{ (places_index or {}) | dump | safe }};
@@ -133,13 +67,6 @@
     const placesByLowerKey = new Map(
       Object.entries(placesIndex || {}).map(([k, v]) => [String(k).trim().toLowerCase(), v])
     );
-
-    const prominentMountains = [
-      { name: "Ben Nevis", elevationM: 1345, lat: 56.7969, lon: -5.0036 },
-      { name: "Yr Wyddfa (Snowdon)", elevationM: 1085, lat: 53.0685, lon: -4.0762 },
-      { name: "Mont Blanc", elevationM: 4805, lat: 45.8326, lon: 6.8652 },
-      { name: "Mount Etna", elevationM: 3357, lat: 37.751, lon: 14.9934 }
-    ];
 
     const markers = [];
     const latEntries = [];
@@ -150,13 +77,13 @@
       const meta = placesIndex[qid] || placesByLowerKey.get(normalizedKey);
       if (!meta || typeof meta.lat !== "number" || typeof meta.lon !== "number") continue;
 
-      const popupName = getLocalizedPlaceName(meta, qid, labelLang);
-      markers.push({ id: qid, name: popupName, lat: meta.lat, lon: meta.lon, pages });
+      const placeName = getPlaceName(meta, qid);
+      markers.push({ id: qid, name: placeName, lat: meta.lat, lon: meta.lon, pages });
 
       for (const p of pages) {
         latEntries.push({
           lat: meta.lat,
-          qid,
+          placeName,
           title: p.title,
           url: p.url
         });
@@ -165,23 +92,17 @@
 
     latEntries.sort((a, b) => b.lat - a.lat);
 
-    const renderLatIndex = (lang = labelLang) => {
-      if (!latListEl || !latEntries.length) return;
-      latListEl.textContent = "";
+    if (latListEl && latEntries.length) {
       const frag = document.createDocumentFragment();
       latEntries.forEach((item, idx) => {
         if (idx > 0) frag.append(" ");
-        const meta = placesIndex[item.qid] || placesByLowerKey.get(item.qid.toLowerCase());
-        const placeName = getLocalizedPlaceName(meta, item.qid, lang);
         const a = document.createElement("a");
         a.href = item.url;
-        a.textContent = `${item.lat} ${placeName}`;
+        a.textContent = `${item.lat} ${item.placeName}`;
         frag.appendChild(a);
       });
       latListEl.appendChild(frag);
-    };
-
-    renderLatIndex(labelLang);
+    }
 
     if (!markers.length) {
       showFallbackMessage("No place coordinates matched in places_index.json.");
@@ -189,7 +110,7 @@
     }
 
     if (typeof L === "undefined") {
-      showFallbackMessage("Leaflet did not load (check network, ad blockers, or Content-Security-Policy).");
+      showFallbackMessage("Leaflet did not load from /leaflet.js.");
       return;
     }
 
@@ -217,9 +138,17 @@
         [TOP_LAT, 180]
       );
 
+      const markerBounds = L.latLngBounds(markers.map((m) => [m.lat, m.lon]));
+      const initialCenter = markerBounds.isValid()
+        ? markerBounds.getCenter()
+        : mapBounds.getCenter();
+      const initialZoom = 4;
+
       tMapInit = performance.now();
       const map = L.map("places-map", {
         crs: EquirectangularCropped,
+        center: initialCenter,
+        zoom: initialZoom,
         minZoom: 2,
         maxZoom: 4,
         scrollWheelZoom: false,
@@ -227,28 +156,48 @@
         maxBoundsViscosity: 0.8
       });
 
+      if (markerBounds.isValid() && !markerBounds.getSouthWest().equals(markerBounds.getNorthEast())) {
+        map.fitBounds(markerBounds, {
+          padding: [45, 45],
+          maxZoom: 4,
+          animate: false
+        });
+      }
+
       const tileLayer = L.tileLayer(TILE_URL, {
         minZoom: 2,
         maxZoom: 4,
         tileSize: 256,
         noWrap: true,
         bounds: mapBounds
-      }).addTo(map);
+      });
 
-      const placeMarkerRecords = [];
+      let tileErrors = 0;
+      tileLayer.on("tileerror", (err) => {
+        tileErrors += 1;
+        if (tileErrors === 1 && metricsEl) {
+          metricsEl.textContent += ` | tileerror: ${err?.tile?.src || "unknown"}`;
+        }
+      });
 
-      for (const mtn of prominentMountains) {
-        const icon = L.divIcon({
-          className: "mountain-marker",
-          html: '<div style="width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:10px solid #4A5568;cursor:pointer;"></div>',
-          iconSize: [12, 10],
-          iconAnchor: [6, 10]
-        });
+      const safetyTimer = window.setTimeout(() => {
+        revealedBySafetyTimer = true;
+        revealMap("safetyTimer");
+      }, 2500);
 
-        L.marker([mtn.lat, mtn.lon], { icon, title: `${mtn.name} (${mtn.elevationM} m)` })
-          .bindPopup(`<strong>${mtn.name}</strong><div>${mtn.elevationM.toLocaleString()} m</div>`, { offset: [0, -8] })
-          .addTo(map);
-      }
+      tileLayer.once("tileload", () => {
+        if (!tFirstTile) tFirstTile = performance.now();
+        window.clearTimeout(safetyTimer);
+        revealMap("tileload");
+      });
+
+      tileLayer.once("load", () => {
+        if (metricsEl && mapEl.dataset.revealed === "1") {
+          metricsEl.textContent += ` | tiles loaded: ${elapsedMs(tStart)} ms (errors: ${tileErrors})`;
+        }
+      });
+
+      tileLayer.addTo(map);
 
       for (const place of markers) {
         const popupBody = document.createElement("div");
@@ -291,12 +240,6 @@
           popupBody.appendChild(rowEl);
         }
 
-        const updatePopupTitle = (lang) => {
-          const meta = placesIndex[place.id] || placesByLowerKey.get(place.id.toLowerCase());
-          titleEl.textContent = getLocalizedPlaceName(meta, place.id, lang);
-        };
-        placeMarkerRecords.push({ updatePopupTitle });
-
         L.circleMarker([place.lat, place.lon], {
           radius: 7,
           color: "#ffffff",
@@ -307,58 +250,6 @@
           .bindPopup(popupBody)
           .addTo(map);
       }
-
-      const markerBounds = L.latLngBounds(markers.map((m) => [m.lat, m.lon]));
-      if (markerBounds.isValid()) {
-        if (markerBounds.getSouthWest().equals(markerBounds.getNorthEast())) {
-          map.setView(markerBounds.getCenter(), 4);
-        } else {
-          map.fitBounds(markerBounds, {
-            padding: [45, 45],
-            maxZoom: 4
-          });
-        }
-      } else {
-        map.fitBounds(mapBounds);
-      }
-
-      document.querySelectorAll(".map-lang-flags .flag-btn[data-lang]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const nextLang = normalizeLang(btn.dataset.lang);
-          labelLang = nextLang;
-          try {
-            window.localStorage.setItem(storageKey, nextLang);
-          } catch (_) {}
-          syncFlagButtons(nextLang);
-          placeMarkerRecords.forEach((rec) => rec.updatePopupTitle(labelLang));
-          renderLatIndex(labelLang);
-        });
-      });
-
-      let tileErrors = 0;
-      tileLayer.on("tileerror", (err) => {
-        tileErrors += 1;
-        if (tileErrors === 1 && metricsEl) {
-          metricsEl.textContent += ` | tileerror: ${err?.tile?.src || "unknown"}`;
-        }
-      });
-
-      const safetyTimer = window.setTimeout(() => {
-        revealedBySafetyTimer = true;
-        revealMap("safetyTimer");
-      }, 2500);
-
-      tileLayer.once("tileload", () => {
-        if (!tFirstTile) tFirstTile = performance.now();
-        window.clearTimeout(safetyTimer);
-        revealMap("tileload");
-      });
-
-      tileLayer.once("load", () => {
-        if (metricsEl && mapEl.dataset.revealed === "1") {
-          metricsEl.textContent += ` | tiles loaded: ${elapsedMs(tStart)} ms (errors: ${tileErrors})`;
-        }
-      });
     } catch (err) {
       showFallbackMessage(`Map error: ${err?.message || err}`);
     }
