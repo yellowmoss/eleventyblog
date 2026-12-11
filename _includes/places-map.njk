@@ -76,10 +76,11 @@
 
     syncFlagButtons(labelLang);
 
-    const TILE_URL = "./tiles/{z}/{x}/{y}.png";
+    // If served under a GitHub Pages repo subpath (e.g. /mysite/), change to "/mysite/tiles/{z}/{x}/{y}.png"
+    const TILE_URL = "/tiles/{z}/{x}/{y}.png";
     const TOP_LAT = 80.69;
     const BOTTOM_LAT = -76.81;
-    const PX_PER_DEG_Z4 = 8192 / 360;
+    const DEG_TO_PROJ = 8192 / (360 * 256);
 
     const mapEl = document.getElementById("places-map");
     const metricsEl = document.getElementById("places-map-metrics");
@@ -197,16 +198,16 @@
         code: "EQUIRECTANGULAR:CROPPED",
         projection: L.Projection.LonLat,
         transformation: new L.Transformation(
-          PX_PER_DEG_Z4,
-          180,
-          -PX_PER_DEG_Z4,
-          TOP_LAT
+          DEG_TO_PROJ,
+          180 * DEG_TO_PROJ,
+          -DEG_TO_PROJ,
+          TOP_LAT * DEG_TO_PROJ
         ),
         scale: function (zoom) {
-          return 256 * Math.pow(2, zoom - 3);
+          return 256 * Math.pow(2, zoom - 4);
         },
         zoom: function (scale) {
-          return Math.log(scale / 256) / Math.LN2 + 3;
+          return Math.log(scale / 256) / Math.LN2 + 4;
         },
         infinite: false
       });
@@ -334,6 +335,14 @@
         });
       });
 
+      let tileErrors = 0;
+      tileLayer.on("tileerror", (err) => {
+        tileErrors += 1;
+        if (tileErrors === 1 && metricsEl) {
+          metricsEl.textContent += ` | tileerror: ${err?.tile?.src || "unknown"}`;
+        }
+      });
+
       const safetyTimer = window.setTimeout(() => {
         revealedBySafetyTimer = true;
         revealMap("safetyTimer");
@@ -347,7 +356,7 @@
 
       tileLayer.once("load", () => {
         if (metricsEl && mapEl.dataset.revealed === "1") {
-          metricsEl.textContent += ` | tiles loaded: ${elapsedMs(tStart)} ms`;
+          metricsEl.textContent += ` | tiles loaded: ${elapsedMs(tStart)} ms (errors: ${tileErrors})`;
         }
       });
     } catch (err) {
