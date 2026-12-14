@@ -260,13 +260,13 @@
           const groupEl = document.createElement("div");
           groupEl.className = "place-popup-group";
 
-          const titleEl = document.createElement("div");
-          titleEl.className = "popup-place-title";
-          titleEl.textContent =
-            cluster.places.length > 1
-              ? `${place.name} (${(place.pages || []).length})`
-              : place.name;
-          groupEl.appendChild(titleEl);
+          // const titleEl = document.createElement("div");
+          // titleEl.className = "popup-place-title";
+          // titleEl.textContent =
+          //   cluster.places.length > 1
+          //     ? `${place.name} (${(place.pages || []).length})`
+          //     : place.name;
+          // groupEl.appendChild(titleEl);
 
           for (const p of place.pages || []) {
             const rowEl = document.createElement("div");
@@ -319,7 +319,7 @@
             fillColor: isAssimilated ? "#C2410C" : "#E5853B",
             fillOpacity: 1
           })
-            .bindPopup(buildClusterPopup(cluster), { maxWidth: 320 })
+            .bindPopup(buildClusterPopup(cluster), { maxWidth: 320, closeButton: false })
             .addTo(markerLayer);
         }
       };
