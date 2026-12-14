@@ -6,8 +6,13 @@
 </section>
 
 <style>
+  #places-map .leaflet-container,
+  #places-map .leaflet-tile-pane {
+    background: #1e293b;
+  }
   #places-map .leaflet-tile {
-    outline: 1px solid transparent;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
   }
   .place-popup-body {
     max-height: 260px;
@@ -140,20 +145,6 @@
     }
 
     try {
-      // Prevent 1px subpixel gaps between adjacent tiles on mobile/high-DPI screens
-      if (L.GridLayer && L.GridLayer.prototype._initTile && !L.GridLayer.prototype._seamPatched) {
-        const origInitTile = L.GridLayer.prototype._initTile;
-        L.GridLayer.include({
-          _seamPatched: true,
-          _initTile: function (tile) {
-            origInitTile.call(this, tile);
-            const tileSize = this.getTileSize();
-            tile.style.width = `${tileSize.x + 1}px`;
-            tile.style.height = `${tileSize.y + 1}px`;
-          }
-        });
-      }
-
       const EquirectangularCropped = L.extend({}, L.CRS, {
         code: "EQUIRECTANGULAR:CROPPED",
         projection: L.Projection.LonLat,
