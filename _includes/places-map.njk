@@ -1,5 +1,6 @@
 <div id="places-map-wrap" style="position: relative; height: 460px; margin-bottom: 1.75rem; background: #1e293b; overflow: hidden; border-radius: 6px; touch-action: none;">
   <canvas id="places-map-gl" style="display: block; width: 100%; height: 100%; cursor: grab;"></canvas>
+  <canvas id="places-map-markers" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;"></canvas>
   <div id="places-map-zoom-controls" style="position: absolute; top: 0.65rem; right: 0.65rem; z-index: 10; display: flex; flex-direction: column; gap: 0.35rem;">
     <button id="places-zoom-in" type="button" aria-label="Zoom in" style="width: 34px; height: 34px; border: 1px solid rgba(17, 24, 39, 0.2); border-radius: 6px; background: #ffffff; color: #111827; font-size: 1.15rem; font-weight: 700; line-height: 1; cursor: pointer; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);">+</button>
     <button id="places-zoom-out" type="button" aria-label="Zoom out" style="width: 34px; height: 34px; border: 1px solid rgba(17, 24, 39, 0.2); border-radius: 6px; background: #ffffff; color: #111827; font-size: 1.15rem; font-weight: 700; line-height: 1; cursor: pointer; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);">&minus;</button>
@@ -32,13 +33,15 @@
 
     const wrapEl = document.getElementById("places-map-wrap");
     const canvas = document.getElementById("places-map-gl");
+    const markerCanvas = document.getElementById("places-map-markers");
     const zoomInBtn = document.getElementById("places-zoom-in");
     const zoomOutBtn = document.getElementById("places-zoom-out");
     const popupEl = document.getElementById("places-map-popup");
     const metricsEl = document.getElementById("places-map-metrics");
     const latListEl = document.getElementById("places-lat-links");
-    if (!wrapEl || !canvas || !popupEl) return;
+    if (!wrapEl || !canvas || !markerCanvas || !popupEl) return;
 
+    const mctx = markerCanvas.getContext("2d");
     const setMetricsText = (text) => {
       if (metricsEl) metricsEl.textContent = text;
     };
@@ -115,8 +118,6 @@
       return;
     }
 
-    // Vertex shader: converts pixel coordinates in CSS viewport space to WebGL clip space [-1, 1],
-    // and passes texture coordinates [0, 1] for the visible world sub-rectangle.
     const vsSource = `
       attribute vec2 a_pos;
       attribute vec2 a_tex;
@@ -176,7 +177,6 @@
     const lonToWorldX4 = (lon) => ((lon + 180) / 360) * WORLD_W4;
     const latToWorldY4 = (lat) => ((TOP_LAT - lat) / (TOP_LAT - BOTTOM_LAT)) * WORLD_H4;
 
-    // Camera stores continuous zoom (2.0..4.0) and viewport top-left in world-4 pixels
     const cam = {
       zoom: 2.5,
       worldX4: 0,
@@ -211,9 +211,13 @@
       cam.viewW = wrapEl.clientWidth || 800;
       cam.viewH = wrapEl.clientHeight || 460;
       cam.dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(cam.viewW * cam.dpr);
-      canvas.height = Math.round(cam.viewH * cam.dpr);
-      gl.viewport(0, 0, canvas.width, canvas.height);
+      const pixelW = Math.round(cam.viewW * cam.dpr);
+      const pixelH = Math.round(cam.viewH * cam.dpr);
+      canvas.width = pixelW;
+      canvas.height = pixelH;
+      markerCanvas.width = pixelW;
+      markerCanvas.height = pixelH;
+      gl.viewport(0, 0, pixelW, pixelH);
       clampCamera();
       cam.dirty = true;
     };
@@ -228,17 +232,12 @@
     cam.worldY4 = latToWorldY4(centerLat) - (cam.viewH / initScale) / 2;
     clampCamera();
 
-    // Build a texture source: prefers single world image if available, else composites zoom-4 tiles
-    let texSource = null; // HTMLImageElement or HTMLCanvasElement
-    let texW = WORLD_W4;
-    let texH = WORLD_H4;
+    let texSource = null;
     let textureReady = false;
     let tileErrors = 0;
 
-    const uploadTextureSource = (src, w, h) => {
+    const uploadTextureSource = (src) => {
       texSource = src;
-      texW = w;
-      texH = h;
       gl.bindTexture(gl.TEXTURE_2D, mapTexture);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
@@ -269,7 +268,7 @@
             octx.drawImage(img, tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
             loadedCount += 1;
             if (!textureReady || loadedCount % 8 === 0 || loadedCount === cols * rows) {
-              uploadTextureSource(offscreen, WORLD_W4, WORLD_H4);
+              uploadTextureSource(offscreen);
             }
           };
           img.onerror = () => {
@@ -286,7 +285,7 @@
     const probeImg = new Image();
     probeImg.decoding = "async";
     probeImg.onload = () => {
-      uploadTextureSource(probeImg, probeImg.naturalWidth || WORLD_W4, probeImg.naturalHeight || WORLD_H4);
+      uploadTextureSource(probeImg);
     };
     probeImg.onerror = () => {
       buildFromZoom4Tiles();
@@ -325,6 +324,26 @@
         const pt = latLonToScreen(c.lat, c.lon);
         return { ...c, sx: pt.x, sy: pt.y };
       });
+    };
+
+    const drawMarkersOverlay = (clusters) => {
+      mctx.save();
+      mctx.setTransform(cam.dpr, 0, 0, cam.dpr, 0, 0);
+      mctx.clearRect(0, 0, cam.viewW, cam.viewH);
+
+      for (const c of clusters) {
+        if (c.sx < -20 || c.sx > cam.viewW + 20 || c.sy < -20 || c.sy > cam.viewH + 20) continue;
+        const isAssimilated = c.places.length > 1;
+        mctx.beginPath();
+        mctx.arc(c.sx, c.sy, 7, 0, Math.PI * 2);
+        mctx.fillStyle = isAssimilated ? "#C2410C" : "#E5853B";
+        mctx.fill();
+        mctx.lineWidth = 2;
+        mctx.strokeStyle = "#ffffff";
+        mctx.stroke();
+      }
+
+      mctx.restore();
     };
 
     let renderedClusters = [];
@@ -395,7 +414,6 @@
       const oldScale = getScaleFromZ4(cam.zoom);
       const newScale = getScaleFromZ4(clamped);
 
-      // Keep the world coordinate under screen point (px, py) anchored
       const anchorWorldX4 = cam.worldX4 + px / oldScale;
       const anchorWorldY4 = cam.worldY4 + py / oldScale;
 
@@ -421,7 +439,6 @@
       });
     }
 
-    // Mouse drag & click
     let mouseDragging = false;
     let mouseMoved = false;
     let lastMouseX = 0;
@@ -470,8 +487,7 @@
       }
     });
 
-    // Touch single-finger pan/tap + smooth continuous two-finger pinch zoom
-    let touchMode = null; // "pan" | "pinch"
+    let touchMode = null;
     let touchMoved = false;
     let touchLastX = 0;
     let touchLastY = 0;
@@ -519,7 +535,6 @@
         const dist = Math.max(10, getTouchDist(e.touches[0], e.touches[1]));
         const rect = canvas.getBoundingClientRect();
         const mid = getTouchMid(e.touches[0], e.touches[1], rect);
-        // Continuous zoom delta in zoom-level units: log2(dist / pinchStartDist)
         const zoomDelta = Math.log2(dist / pinchStartDist);
         setContinuousZoomAtPoint(pinchStartZoom + zoomDelta, mid.x, mid.y);
       }
@@ -573,24 +588,18 @@
           const visW4 = cam.viewW / scale;
           const visH4 = cam.viewH / scale;
 
-          // Map world-4 coordinates into normalized texture UV [0..1]
           const u0 = cam.worldX4 / WORLD_W4;
           const u1 = (cam.worldX4 + visW4) / WORLD_W4;
           const v0 = cam.worldY4 / WORLD_H4;
           const v1 = (cam.worldY4 + visH4) / WORLD_H4;
 
-          const x0 = 0;
-          const y0 = 0;
-          const x1 = cam.viewW;
-          const y1 = cam.viewH;
-
           const vertices = new Float32Array([
-            x0, y0,
-            x1, y0,
-            x0, y1,
-            x0, y1,
-            x1, y0,
-            x1, y1
+            0, 0,
+            cam.viewW, 0,
+            0, cam.viewH,
+            0, cam.viewH,
+            cam.viewW, 0,
+            cam.viewW, cam.viewH
           ]);
 
           const texCoords = new Float32Array([
@@ -621,6 +630,7 @@
         }
 
         renderedClusters = assimilateMarkers();
+        drawMarkersOverlay(renderedClusters);
         updateZoomButtons();
         setMetricsText(
           `WebGL map | z=${cam.zoom.toFixed(2)} | clusters=${renderedClusters.length}` +
