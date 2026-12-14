@@ -1,90 +1,48 @@
-<div id="places-map" style="height: 460px; margin-bottom: 1.75rem; opacity: 0; pointer-events: none; background: #1e293b;"></div>
+<div id="places-map-wrap" style="position: relative; height: 460px; margin-bottom: 1.75rem; background: #1e293b; overflow: hidden; border-radius: 6px; touch-action: none;">
+  <canvas id="places-map-canvas" style="display: block; width: 100%; height: 100%; cursor: grab;"></canvas>
+  <div id="places-map-popup" style="display: none; position: absolute; z-index: 10; background: #ffffff; color: #111827; padding: 0.6rem 0.7rem; border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28); max-height: 260px; overflow-y: auto; min-width: 220px; max-width: 300px;"></div>
+</div>
 <p id="places-map-metrics" style="font-size: 0.85rem; opacity: 0.8; margin-top: -1rem; margin-bottom: 1.5rem;"></p>
 <section class="places-lat-index" aria-labelledby="places-lat-heading">
   <h2 id="places-lat-heading">Places north to south</h2>
   <div id="places-lat-links" class="places-lat-links"></div>
 </section>
 
-<style>
-  #places-map .leaflet-container,
-  #places-map .leaflet-tile-pane {
-    background: #1e293b;
-  }
-  #places-map .leaflet-tile {
-    backface-visibility: hidden;
-    -webkit-backface-visibility: hidden;
-  }
-  .place-popup-body {
-    max-height: 260px;
-    overflow-y: auto;
-    min-width: 220px;
-    max-width: 300px;
-  }
-  .place-popup-group + .place-popup-group {
-    margin-top: 0.65rem;
-    padding-top: 0.65rem;
-    border-top: 1px solid rgba(0, 0, 0, 0.12);
-  }
-  .popup-place-title {
-    font-weight: 700;
-    margin-bottom: 0.35rem;
-  }
-  .popup-link + .popup-link {
-    margin-top: 0.35rem;
-  }
-</style>
-
-<link rel="stylesheet" href="/leaflet.css" />
-<script src="/leaflet.js"></script>
 <script>
   (() => {
     const tStart = performance.now();
-    let tMapInit = tStart;
     let tFirstTile = null;
-    let revealedBySafetyTimer = false;
-
-    const elapsedMs = (since = tStart) => Math.round(performance.now() - since);
 
     // If served under a GitHub Pages repo subpath (e.g. /mysite/), change to "/mysite/tiles/{z}/{x}/{y}.png"
     const TILE_URL = "/tiles/{z}/{x}/{y}.png";
     const TOP_LAT = 80.69;
     const BOTTOM_LAT = -76.81;
-    const DEG_TO_PROJ = 8192 / (360 * 256);
+    const BASE_WIDTH_Z4 = 8192;
+    const TILE_SIZE = 256;
+    const MIN_ZOOM = 2;
+    const MAX_ZOOM = 4;
     const OVERLAP_THRESHOLD_PX = 15;
 
-    const mapEl = document.getElementById("places-map");
+    const wrapEl = document.getElementById("places-map-wrap");
+    const canvas = document.getElementById("places-map-canvas");
+    const popupEl = document.getElementById("places-map-popup");
     const metricsEl = document.getElementById("places-map-metrics");
     const latListEl = document.getElementById("places-lat-links");
-    if (!mapEl) return;
+    if (!wrapEl || !canvas || !popupEl) return;
 
+    const ctx = canvas.getContext("2d");
     const setMetricsText = (text) => {
       if (metricsEl) metricsEl.textContent = text;
     };
 
-    const revealMap = (source = "tiles") => {
-      if (mapEl.dataset.revealed === "1") return;
-      mapEl.dataset.revealed = "1";
-      const totalMs = elapsedMs(tStart);
-      const initMs = Math.round(tMapInit - tStart);
-      const tileMs = tFirstTile !== null ? Math.round(tFirstTile - tStart) : null;
-
-      mapEl.dataset.renderMs = String(totalMs);
-      mapEl.style.opacity = "1";
-      mapEl.style.pointerEvents = "auto";
-
-      setMetricsText(
-        `Map render: ${totalMs} ms total` +
-        ` (init: ${initMs} ms` +
-        `, first tile: ${tileMs !== null ? `${tileMs} ms` : "n/a"}` +
-        `, via ${source}${revealedBySafetyTimer ? ", safety timeout" : ""})`
-      );
-    };
-
     const showFallbackMessage = (msg) => {
-      mapEl.style.opacity = "1";
-      mapEl.style.pointerEvents = "auto";
-      mapEl.textContent = msg;
-      setMetricsText(`Map render failed after ${elapsedMs(tStart)} ms.`);
+      popupEl.style.display = "none";
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const fallback = document.createElement("div");
+      fallback.style.cssText = "padding: 1rem; color: #f8fafc;";
+      fallback.textContent = msg;
+      wrapEl.appendChild(fallback);
+      setMetricsText(`Map render failed after ${Math.round(performance.now() - tStart)} ms.`);
     };
 
     const getPlaceName = (meta, fallbackId) => {
@@ -139,204 +97,287 @@
       return;
     }
 
-    if (typeof L === "undefined") {
-      showFallbackMessage("Leaflet did not load from /leaflet.js.");
-      return;
-    }
+    // World pixel coordinates at zoom = 4 (width = 8192, height = 3584)
+    const worldWidthAtZoom = (z) => BASE_WIDTH_Z4 * Math.pow(2, z - 4);
+    const latToWorldY4 = (lat) => ((TOP_LAT - lat) / (TOP_LAT - BOTTOM_LAT)) * (14 * TILE_SIZE);
+    const lonToWorldX4 = (lon) => ((lon + 180) / 360) * BASE_WIDTH_Z4;
 
-    try {
-      const EquirectangularCropped = L.extend({}, L.CRS, {
-        code: "EQUIRECTANGULAR:CROPPED",
-        projection: L.Projection.LonLat,
-        transformation: new L.Transformation(
-          DEG_TO_PROJ,
-          180 * DEG_TO_PROJ,
-          -DEG_TO_PROJ,
-          TOP_LAT * DEG_TO_PROJ
-        ),
-        scale: function (zoom) {
-          return 256 * Math.pow(2, zoom - 4);
-        },
-        zoom: function (scale) {
-          return Math.log(scale / 256) / Math.LN2 + 4;
-        },
-        infinite: false
-      });
+    const latLonToScreen = (lat, lon, state) => {
+      const scaleFromZ4 = Math.pow(2, state.zoom - 4);
+      const wx = lonToWorldX4(lon) * scaleFromZ4;
+      const wy = latToWorldY4(lat) * scaleFromZ4;
+      return {
+        x: wx - state.originX,
+        y: wy - state.originY
+      };
+    };
 
-      const mapBounds = L.latLngBounds(
-        [BOTTOM_LAT, -180],
-        [TOP_LAT, 180]
-      );
+    const state = {
+      zoom: 4,
+      originX: 0,
+      originY: 0,
+      viewW: wrapEl.clientWidth || 800,
+      viewH: wrapEl.clientHeight || 460,
+      dpr: Math.min(window.devicePixelRatio || 1, 2)
+    };
 
-      const markerBounds = L.latLngBounds(markers.map((m) => [m.lat, m.lon]));
-      const initialCenter = markerBounds.isValid()
-        ? markerBounds.getCenter()
-        : mapBounds.getCenter();
-      const initialZoom = 4;
+    const clampOrigin = () => {
+      const mapW = worldWidthAtZoom(state.zoom);
+      const mapH = (14 * TILE_SIZE) * Math.pow(2, state.zoom - 4);
+      if (mapW <= state.viewW) {
+        state.originX = (mapW - state.viewW) / 2;
+      } else {
+        state.originX = Math.max(0, Math.min(mapW - state.viewW, state.originX));
+      }
+      if (mapH <= state.viewH) {
+        state.originY = (mapH - state.viewH) / 2;
+      } else {
+        state.originY = Math.max(0, Math.min(mapH - state.viewH, state.originY));
+      }
+    };
 
-      tMapInit = performance.now();
-      const map = L.map("places-map", {
-        crs: EquirectangularCropped,
-        center: initialCenter,
-        zoom: initialZoom,
-        minZoom: 2,
-        maxZoom: 4,
-        zoomSnap: 1,
-        scrollWheelZoom: false,
-        maxBounds: mapBounds,
-        maxBoundsViscosity: 1.0
-      });
+    const resizeCanvas = () => {
+      state.viewW = wrapEl.clientWidth || 800;
+      state.viewH = wrapEl.clientHeight || 460;
+      state.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(state.viewW * state.dpr);
+      canvas.height = Math.round(state.viewH * state.dpr);
+      clampOrigin();
+    };
 
-      if (markerBounds.isValid() && !markerBounds.getSouthWest().equals(markerBounds.getNorthEast())) {
-        map.fitBounds(markerBounds, {
-          padding: [45, 45],
-          maxZoom: 4,
-          animate: false
-        });
+    // Initial center around markers
+    const lats = markers.map((m) => m.lat);
+    const lons = markers.map((m) => m.lon);
+    const centerLat = (Math.min(...lats) + Math.max(...lats)) / 2;
+    const centerLon = (Math.min(...lons) + Math.max(...lons)) / 2;
+    resizeCanvas();
+    state.originX = lonToWorldX4(centerLon) - state.viewW / 2;
+    state.originY = latToWorldY4(centerLat) - state.viewH / 2;
+    clampOrigin();
+
+    const tileCache = new Map();
+    let tileErrors = 0;
+
+    const getTile = (z, x, y) => {
+      const key = `${z}/${x}/${y}`;
+      if (tileCache.has(key)) return tileCache.get(key);
+
+      const entry = { img: new Image(), loaded: false, failed: false };
+      entry.img.decoding = "async";
+      entry.img.onload = () => {
+        entry.loaded = true;
+        if (tFirstTile === null) {
+          tFirstTile = Math.round(performance.now() - tStart);
+        }
+        draw();
+      };
+      entry.img.onerror = () => {
+        entry.failed = true;
+        tileErrors += 1;
+      };
+      entry.img.src = TILE_URL
+        .replace("{z}", String(z))
+        .replace("{x}", String(x))
+        .replace("{y}", String(y));
+
+      tileCache.set(key, entry);
+      return entry;
+    };
+
+    const assimilateMarkers = () => {
+      const clusters = [];
+      for (const item of markers) {
+        const pt = latLonToScreen(item.lat, item.lon, state);
+        let target = null;
+
+        for (const c of clusters) {
+          const cpt = latLonToScreen(c.lat, c.lon, state);
+          if (Math.hypot(pt.x - cpt.x, pt.y - cpt.y) < OVERLAP_THRESHOLD_PX) {
+            target = c;
+            break;
+          }
+        }
+
+        if (target) {
+          target.places.push(item);
+        } else {
+          clusters.push({ lat: item.lat, lon: item.lon, places: [item] });
+        }
+      }
+      return clusters;
+    };
+
+    let renderedClusters = [];
+
+    const closePopup = () => {
+      popupEl.style.display = "none";
+      popupEl.innerHTML = "";
+    };
+
+    const openPopupForCluster = (cluster, sx, sy) => {
+      popupEl.innerHTML = "";
+      for (const place of cluster.places) {
+        for (const p of place.pages || []) {
+          const rowEl = document.createElement("div");
+          rowEl.style.cssText = "display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.4rem;";
+
+          if (p.thumb) {
+            const thumbLink = document.createElement("a");
+            thumbLink.href = p.url;
+            thumbLink.style.cssText = "display: inline-flex; flex: 0 0 auto;";
+
+            const thumbEl = document.createElement("img");
+            thumbEl.src = p.thumb;
+            thumbEl.alt = p.title || place.name;
+            thumbEl.width = 120;
+            thumbEl.height = 120;
+            thumbEl.loading = "lazy";
+            thumbEl.style.cssText = "width: 60px; height: 60px; object-fit: cover; border-radius: 4px; display: block;";
+            thumbLink.appendChild(thumbEl);
+            rowEl.appendChild(thumbLink);
+          }
+
+          const linkEl = document.createElement("a");
+          linkEl.href = p.url;
+          linkEl.textContent = p.title;
+          rowEl.appendChild(linkEl);
+          popupEl.appendChild(rowEl);
+        }
       }
 
-      const tileLayer = L.tileLayer(TILE_URL, {
-        minZoom: 2,
-        maxZoom: 4,
-        tileSize: 256,
-        noWrap: true,
-        bounds: mapBounds
-      });
+      popupEl.style.display = "block";
+      const popW = popupEl.offsetWidth || 240;
+      const popH = popupEl.offsetHeight || 120;
+      const left = Math.max(8, Math.min(state.viewW - popW - 8, sx + 12));
+      const top = Math.max(8, Math.min(state.viewH - popH - 8, sy - popH / 2));
+      popupEl.style.left = `${Math.round(left)}px`;
+      popupEl.style.top = `${Math.round(top)}px`;
+    };
 
-      let tileErrors = 0;
-      tileLayer.on("tileerror", (err) => {
-        tileErrors += 1;
-        if (tileErrors === 1 && metricsEl) {
-          metricsEl.textContent += ` | tileerror: ${err?.tile?.src || "unknown"}`;
-        }
-      });
+    const draw = () => {
+      ctx.save();
+      ctx.scale(state.dpr, state.dpr);
+      ctx.fillStyle = "#1e293b";
+      ctx.fillRect(0, 0, state.viewW, state.viewH);
 
-      const safetyTimer = window.setTimeout(() => {
-        revealedBySafetyTimer = true;
-        revealMap("safetyTimer");
-      }, 2500);
+      const z = state.zoom;
+      const mapW = worldWidthAtZoom(z);
+      const mapH = (14 * TILE_SIZE) * Math.pow(2, z - 4);
+      const maxTileX = Math.max(0, Math.ceil(mapW / TILE_SIZE) - 1);
+      const maxTileY = Math.max(0, Math.ceil(mapH / TILE_SIZE) - 1);
 
-      tileLayer.once("tileload", () => {
-        if (!tFirstTile) tFirstTile = performance.now();
-        window.clearTimeout(safetyTimer);
-        revealMap("tileload");
-      });
+      const startX = Math.max(0, Math.floor(state.originX / TILE_SIZE));
+      const endX = Math.min(maxTileX, Math.floor((state.originX + state.viewW) / TILE_SIZE));
+      const startY = Math.max(0, Math.floor(state.originY / TILE_SIZE));
+      const endY = Math.min(maxTileY, Math.floor((state.originY + state.viewH) / TILE_SIZE));
 
-      tileLayer.once("load", () => {
-        if (metricsEl && mapEl.dataset.revealed === "1") {
-          metricsEl.textContent += ` | tiles loaded: ${elapsedMs(tStart)} ms (errors: ${tileErrors})`;
-        }
-      });
-
-      tileLayer.addTo(map);
-
-      const markerLayer = L.layerGroup().addTo(map);
-
-      const assimilateMarkers = (items, thresholdPx) => {
-        const clusters = [];
-
-        for (const item of items) {
-          const pt = map.latLngToLayerPoint([item.lat, item.lon]);
-          let target = null;
-
-          for (const cluster of clusters) {
-            const anchorPt = map.latLngToLayerPoint([cluster.lat, cluster.lon]);
-            if (pt.distanceTo(anchorPt) < thresholdPx) {
-              target = cluster;
-              break;
-            }
-          }
-
-          if (target) {
-            target.places.push(item);
-          } else {
-            clusters.push({
-              lat: item.lat,
-              lon: item.lon,
-              places: [item]
-            });
+      for (let ty = startY; ty <= endY; ty++) {
+        for (let tx = startX; tx <= endX; tx++) {
+          const dx = Math.round(tx * TILE_SIZE - state.originX);
+          const dy = Math.round(ty * TILE_SIZE - state.originY);
+          const tile = getTile(z, tx, ty);
+          if (tile.loaded) {
+            ctx.drawImage(tile.img, dx, dy, TILE_SIZE, TILE_SIZE);
           }
         }
+      }
 
-        return clusters;
-      };
+      renderedClusters = assimilateMarkers().map((c) => {
+        const pt = latLonToScreen(c.lat, c.lon, state);
+        return { ...c, sx: pt.x, sy: pt.y };
+      });
 
-      const buildClusterPopup = (cluster) => {
-        const popupBody = document.createElement("div");
-        popupBody.className = "place-popup-body";
+      for (const c of renderedClusters) {
+        if (c.sx < -20 || c.sx > state.viewW + 20 || c.sy < -20 || c.sy > state.viewH + 20) continue;
+        const isAssimilated = c.places.length > 1;
+        ctx.beginPath();
+        ctx.arc(c.sx, c.sy, 7, 0, Math.PI * 2);
+        ctx.fillStyle = isAssimilated ? "#C2410C" : "#E5853B";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+      }
 
-        for (const place of cluster.places) {
-          const groupEl = document.createElement("div");
-          groupEl.className = "place-popup-group";
+      ctx.restore();
 
-          // const titleEl = document.createElement("div");
-          // titleEl.className = "popup-place-title";
-          // titleEl.textContent =
-          //   cluster.places.length > 1
-          //     ? `${place.name} (${(place.pages || []).length})`
-          //     : place.name;
-          // groupEl.appendChild(titleEl);
+      setMetricsText(
+        `Canvas map | z=${state.zoom} | first tile: ${tFirstTile !== null ? `${tFirstTile} ms` : "n/a"} | tile errors: ${tileErrors}`
+      );
+    };
 
-          for (const p of place.pages || []) {
-            const rowEl = document.createElement("div");
-            rowEl.className = "popup-link";
-            rowEl.style.display = "flex";
-            rowEl.style.alignItems = "center";
-            rowEl.style.gap = "0.5rem";
+    // Pointer drag & click-to-open-popup
+    let dragging = false;
+    let movedDuringDrag = false;
+    let lastX = 0;
+    let lastY = 0;
 
-            if (p.thumb) {
-              const thumbLink = document.createElement("a");
-              thumbLink.href = p.url;
-              thumbLink.style.display = "inline-flex";
-              thumbLink.style.flex = "0 0 auto";
+    canvas.addEventListener("pointerdown", (e) => {
+      dragging = true;
+      movedDuringDrag = false;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      canvas.setPointerCapture(e.pointerId);
+      canvas.style.cursor = "grabbing";
+    });
 
-              const thumbEl = document.createElement("img");
-              thumbEl.src = p.thumb;
-              thumbEl.alt = p.title || place.name;
-              thumbEl.width = 120;
-              thumbEl.height = 120;
-              thumbEl.loading = "lazy";
-              thumbEl.style.cssText =
-                "width: 60px; height: 60px; object-fit: cover; border-radius: 4px; display: block;";
-              thumbLink.appendChild(thumbEl);
-              rowEl.appendChild(thumbLink);
-            }
+    canvas.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      if (Math.hypot(dx, dy) > 4) movedDuringDrag = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      state.originX -= dx;
+      state.originY -= dy;
+      clampOrigin();
+      closePopup();
+      draw();
+    });
 
-            const linkEl = document.createElement("a");
-            linkEl.href = p.url;
-            linkEl.textContent = p.title;
-            rowEl.appendChild(linkEl);
-            groupEl.appendChild(rowEl);
-          }
-
-          popupBody.appendChild(groupEl);
+    canvas.addEventListener("pointerup", (e) => {
+      if (!dragging) return;
+      dragging = false;
+      canvas.style.cursor = "grab";
+      if (!movedDuringDrag) {
+        const rect = canvas.getBoundingClientRect();
+        const px = e.clientX - rect.left;
+        const py = e.clientY - rect.top;
+        const hit = renderedClusters.find((c) => Math.hypot(c.sx - px, c.sy - py) <= 12);
+        if (hit) {
+          openPopupForCluster(hit, hit.sx, hit.sy);
+        } else {
+          closePopup();
         }
+      }
+    });
 
-        return popupBody;
-      };
+    const setZoomAtPoint = (nextZoom, px, py) => {
+      const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
+      if (clamped === state.zoom) return;
+      const factor = Math.pow(2, clamped - state.zoom);
+      state.originX = (state.originX + px) * factor - px;
+      state.originY = (state.originY + py) * factor - py;
+      state.zoom = clamped;
+      clampOrigin();
+      closePopup();
+      draw();
+    };
 
-      const renderAssimilatedMarkers = () => {
-        markerLayer.clearLayers();
-        const clusters = assimilateMarkers(markers, OVERLAP_THRESHOLD_PX);
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      setZoomAtPoint(state.zoom + (e.deltaY < 0 ? 1 : -1), px, py);
+    }, { passive: false });
 
-        for (const cluster of clusters) {
-          const isAssimilated = cluster.places.length > 1;
-          L.circleMarker([cluster.lat, cluster.lon], {
-            radius: 7,
-            color: "#ffffff",
-            weight: 2,
-            fillColor: isAssimilated ? "#C2410C" : "#E5853B",
-            fillOpacity: 1
-          })
-            .bindPopup(buildClusterPopup(cluster), { maxWidth: 320, closeButton: false })
-            .addTo(markerLayer);
-        }
-      };
+    window.addEventListener("resize", () => {
+      resizeCanvas();
+      closePopup();
+      draw();
+    });
 
-      renderAssimilatedMarkers();
-      map.on("zoomend", renderAssimilatedMarkers);
-    } catch (err) {
-      showFallbackMessage(`Map error: ${err?.message || err}`);
-    }
+    draw();
   })();
 </script>
