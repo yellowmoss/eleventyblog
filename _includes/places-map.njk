@@ -1,5 +1,9 @@
 <div id="places-map-wrap" style="position: relative; height: 460px; margin-bottom: 1.75rem; background: #1e293b; overflow: hidden; border-radius: 6px; touch-action: none;">
   <canvas id="places-map-canvas" style="display: block; width: 100%; height: 100%; cursor: grab;"></canvas>
+  <div id="places-map-zoom-controls" style="position: absolute; top: 0.65rem; right: 0.65rem; z-index: 10; display: flex; flex-direction: column; gap: 0.35rem;">
+    <button id="places-zoom-in" type="button" aria-label="Zoom in" style="width: 34px; height: 34px; border: 1px solid rgba(17, 24, 39, 0.2); border-radius: 6px; background: #ffffff; color: #111827; font-size: 1.15rem; font-weight: 700; line-height: 1; cursor: pointer; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);">+</button>
+    <button id="places-zoom-out" type="button" aria-label="Zoom out" style="width: 34px; height: 34px; border: 1px solid rgba(17, 24, 39, 0.2); border-radius: 6px; background: #ffffff; color: #111827; font-size: 1.15rem; font-weight: 700; line-height: 1; cursor: pointer; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);">&minus;</button>
+  </div>
   <div id="places-map-popup" style="display: none; position: absolute; z-index: 10; background: #ffffff; color: #111827; padding: 0.6rem 0.7rem; border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28); max-height: 260px; overflow-y: auto; min-width: 220px; max-width: 300px;"></div>
 </div>
 <p id="places-map-metrics" style="font-size: 0.85rem; opacity: 0.8; margin-top: -1rem; margin-bottom: 1.5rem;"></p>
@@ -25,6 +29,8 @@
 
     const wrapEl = document.getElementById("places-map-wrap");
     const canvas = document.getElementById("places-map-canvas");
+    const zoomInBtn = document.getElementById("places-zoom-in");
+    const zoomOutBtn = document.getElementById("places-zoom-out");
     const popupEl = document.getElementById("places-map-popup");
     const metricsEl = document.getElementById("places-map-metrics");
     const latListEl = document.getElementById("places-lat-links");
@@ -133,6 +139,21 @@
         state.originY = (mapH - state.viewH) / 2;
       } else {
         state.originY = Math.max(0, Math.min(mapH - state.viewH, state.originY));
+      }
+    };
+
+    const updateZoomButtons = () => {
+      if (zoomInBtn) {
+        const atMax = state.zoom >= MAX_ZOOM;
+        zoomInBtn.disabled = atMax;
+        zoomInBtn.style.opacity = atMax ? "0.45" : "1";
+        zoomInBtn.style.cursor = atMax ? "default" : "pointer";
+      }
+      if (zoomOutBtn) {
+        const atMin = state.zoom <= MIN_ZOOM;
+        zoomOutBtn.disabled = atMin;
+        zoomOutBtn.style.opacity = atMin ? "0.45" : "1";
+        zoomOutBtn.style.cursor = atMin ? "default" : "pointer";
       }
     };
 
@@ -300,19 +321,47 @@
       }
 
       ctx.restore();
+      updateZoomButtons();
 
       setMetricsText(
         `Canvas map | z=${state.zoom} | first tile: ${tFirstTile !== null ? `${tFirstTile} ms` : "n/a"} | tile errors: ${tileErrors}`
       );
     };
 
-    // Pointer drag & click-to-open-popup
+    const setZoomAtPoint = (nextZoom, px, py) => {
+      const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
+      if (clamped === state.zoom) return;
+      const factor = Math.pow(2, clamped - state.zoom);
+      state.originX = (state.originX + px) * factor - px;
+      state.originY = (state.originY + py) * factor - py;
+      state.zoom = clamped;
+      clampOrigin();
+      closePopup();
+      draw();
+    };
+
+    if (zoomInBtn) {
+      zoomInBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setZoomAtPoint(state.zoom + 1, state.viewW / 2, state.viewH / 2);
+      });
+    }
+
+    if (zoomOutBtn) {
+      zoomOutBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setZoomAtPoint(state.zoom - 1, state.viewW / 2, state.viewH / 2);
+      });
+    }
+
+    // Mouse / pointer drag & click-to-open-popup (touch handled explicitly for pinch + pan)
     let dragging = false;
     let movedDuringDrag = false;
     let lastX = 0;
     let lastY = 0;
 
     canvas.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "touch") return;
       dragging = true;
       movedDuringDrag = false;
       lastX = e.clientX;
@@ -322,7 +371,7 @@
     });
 
     canvas.addEventListener("pointermove", (e) => {
-      if (!dragging) return;
+      if (e.pointerType === "touch" || !dragging) return;
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
       if (Math.hypot(dx, dy) > 4) movedDuringDrag = true;
@@ -336,7 +385,7 @@
     });
 
     canvas.addEventListener("pointerup", (e) => {
-      if (!dragging) return;
+      if (e.pointerType === "touch" || !dragging) return;
       dragging = false;
       canvas.style.cursor = "grab";
       if (!movedDuringDrag) {
@@ -352,17 +401,88 @@
       }
     });
 
-    const setZoomAtPoint = (nextZoom, px, py) => {
-      const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
-      if (clamped === state.zoom) return;
-      const factor = Math.pow(2, clamped - state.zoom);
-      state.originX = (state.originX + px) * factor - px;
-      state.originY = (state.originY + py) * factor - py;
-      state.zoom = clamped;
-      clampOrigin();
-      closePopup();
-      draw();
-    };
+    // Touch support: single-finger pan/tap + two-finger pinch zoom
+    let touchMode = null; // "pan" | "pinch"
+    let touchMoved = false;
+    let touchLastX = 0;
+    let touchLastY = 0;
+    let pinchStartDist = 0;
+    let pinchAccumulatedScale = 1;
+
+    const getTouchDistance = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+    const getTouchMidpoint = (t1, t2, rect) => ({
+      x: (t1.clientX + t2.clientX) / 2 - rect.left,
+      y: (t1.clientY + t2.clientY) / 2 - rect.top
+    });
+
+    canvas.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      if (e.touches.length === 1) {
+        touchMode = "pan";
+        touchMoved = false;
+        touchLastX = e.touches[0].clientX;
+        touchLastY = e.touches[0].clientY;
+      } else if (e.touches.length >= 2) {
+        touchMode = "pinch";
+        touchMoved = true;
+        pinchStartDist = Math.max(10, getTouchDistance(e.touches[0], e.touches[1]));
+        pinchAccumulatedScale = 1;
+      }
+    }, { passive: false });
+
+    canvas.addEventListener("touchmove", (e) => {
+      e.preventDefault();
+      if (e.touches.length === 1 && touchMode === "pan") {
+        const dx = e.touches[0].clientX - touchLastX;
+        const dy = e.touches[0].clientY - touchLastY;
+        if (Math.hypot(dx, dy) > 4) touchMoved = true;
+        touchLastX = e.touches[0].clientX;
+        touchLastY = e.touches[0].clientY;
+        state.originX -= dx;
+        state.originY -= dy;
+        clampOrigin();
+        closePopup();
+        draw();
+      } else if (e.touches.length >= 2) {
+        touchMode = "pinch";
+        const dist = Math.max(10, getTouchDistance(e.touches[0], e.touches[1]));
+        const ratio = dist / pinchStartDist;
+        const rect = canvas.getBoundingClientRect();
+        const mid = getTouchMidpoint(e.touches[0], e.touches[1], rect);
+
+        // Step up a zoom level when pinching out past ~1.35x, down when pinching in below ~0.72x
+        if (ratio > 1.35 * pinchAccumulatedScale && state.zoom < MAX_ZOOM) {
+          pinchAccumulatedScale *= 1.35;
+          setZoomAtPoint(state.zoom + 1, mid.x, mid.y);
+        } else if (ratio < 0.72 * pinchAccumulatedScale && state.zoom > MIN_ZOOM) {
+          pinchAccumulatedScale *= 0.72;
+          setZoomAtPoint(state.zoom - 1, mid.x, mid.y);
+        }
+      }
+    }, { passive: false });
+
+    canvas.addEventListener("touchend", (e) => {
+      e.preventDefault();
+      if (e.touches.length === 0) {
+        if (touchMode === "pan" && !touchMoved && e.changedTouches.length > 0) {
+          const rect = canvas.getBoundingClientRect();
+          const px = e.changedTouches[0].clientX - rect.left;
+          const py = e.changedTouches[0].clientY - rect.top;
+          const hit = renderedClusters.find((c) => Math.hypot(c.sx - px, c.sy - py) <= 12);
+          if (hit) {
+            openPopupForCluster(hit, hit.sx, hit.sy);
+          } else {
+            closePopup();
+          }
+        }
+        touchMode = null;
+      } else if (e.touches.length === 1) {
+        touchMode = "pan";
+        touchMoved = true;
+        touchLastX = e.touches[0].clientX;
+        touchLastY = e.touches[0].clientY;
+      }
+    }, { passive: false });
 
     canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
