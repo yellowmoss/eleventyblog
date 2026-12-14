@@ -1,5 +1,5 @@
 <div id="places-map-wrap" style="position: relative; height: 460px; margin-bottom: 1.75rem; background: #1e293b; overflow: hidden; border-radius: 6px; touch-action: none;">
-  <canvas id="places-map-canvas" style="display: block; width: 100%; height: 100%; cursor: grab;"></canvas>
+  <canvas id="places-map-gl" style="display: block; width: 100%; height: 100%; cursor: grab;"></canvas>
   <div id="places-map-zoom-controls" style="position: absolute; top: 0.65rem; right: 0.65rem; z-index: 10; display: flex; flex-direction: column; gap: 0.35rem;">
     <button id="places-zoom-in" type="button" aria-label="Zoom in" style="width: 34px; height: 34px; border: 1px solid rgba(17, 24, 39, 0.2); border-radius: 6px; background: #ffffff; color: #111827; font-size: 1.15rem; font-weight: 700; line-height: 1; cursor: pointer; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);">+</button>
     <button id="places-zoom-out" type="button" aria-label="Zoom out" style="width: 34px; height: 34px; border: 1px solid rgba(17, 24, 39, 0.2); border-radius: 6px; background: #ffffff; color: #111827; font-size: 1.15rem; font-weight: 700; line-height: 1; cursor: pointer; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);">&minus;</button>
@@ -15,20 +15,23 @@
 <script>
   (() => {
     const tStart = performance.now();
-    let tFirstTile = null;
+    let tFirstReady = null;
 
-    // If served under a GitHub Pages repo subpath (e.g. /mysite/), change to "/mysite/tiles/{z}/{x}/{y}.png"
+    // If served under a GitHub Pages repo subpath (e.g. /mysite/), update both paths accordingly.
+    const WORLD_IMAGE_URL = "/tiles/world-z4.png";
     const TILE_URL = "/tiles/{z}/{x}/{y}.png";
+
     const TOP_LAT = 80.69;
     const BOTTOM_LAT = -76.81;
-    const BASE_WIDTH_Z4 = 8192;
+    const WORLD_W4 = 8192;
+    const WORLD_H4 = 3584; // 14 * 256
     const TILE_SIZE = 256;
-    const MIN_ZOOM = 2;
-    const MAX_ZOOM = 4;
+    const MIN_ZOOM = 2.0;
+    const MAX_ZOOM = 4.0;
     const OVERLAP_THRESHOLD_PX = 15;
 
     const wrapEl = document.getElementById("places-map-wrap");
-    const canvas = document.getElementById("places-map-canvas");
+    const canvas = document.getElementById("places-map-gl");
     const zoomInBtn = document.getElementById("places-zoom-in");
     const zoomOutBtn = document.getElementById("places-zoom-out");
     const popupEl = document.getElementById("places-map-popup");
@@ -36,14 +39,12 @@
     const latListEl = document.getElementById("places-lat-links");
     if (!wrapEl || !canvas || !popupEl) return;
 
-    const ctx = canvas.getContext("2d");
     const setMetricsText = (text) => {
       if (metricsEl) metricsEl.textContent = text;
     };
 
     const showFallbackMessage = (msg) => {
       popupEl.style.display = "none";
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
       const fallback = document.createElement("div");
       fallback.style.cssText = "padding: 1rem; color: #f8fafc;";
       fallback.textContent = msg;
@@ -103,116 +104,211 @@
       return;
     }
 
-    // World pixel coordinates at zoom = 4 (width = 8192, height = 3584)
-    const worldWidthAtZoom = (z) => BASE_WIDTH_Z4 * Math.pow(2, z - 4);
-    const latToWorldY4 = (lat) => ((TOP_LAT - lat) / (TOP_LAT - BOTTOM_LAT)) * (14 * TILE_SIZE);
-    const lonToWorldX4 = (lon) => ((lon + 180) / 360) * BASE_WIDTH_Z4;
+    const gl = canvas.getContext("webgl", {
+      alpha: false,
+      antialias: true,
+      preserveDrawingBuffer: false
+    });
 
-    const latLonToScreen = (lat, lon, state) => {
-      const scaleFromZ4 = Math.pow(2, state.zoom - 4);
-      const wx = lonToWorldX4(lon) * scaleFromZ4;
-      const wy = latToWorldY4(lat) * scaleFromZ4;
-      return {
-        x: wx - state.originX,
-        y: wy - state.originY
-      };
+    if (!gl) {
+      showFallbackMessage("WebGL is not supported on this device/browser.");
+      return;
+    }
+
+    // Vertex shader: converts pixel coordinates in CSS viewport space to WebGL clip space [-1, 1],
+    // and passes texture coordinates [0, 1] for the visible world sub-rectangle.
+    const vsSource = `
+      attribute vec2 a_pos;
+      attribute vec2 a_tex;
+      uniform vec2 u_resolution;
+      varying vec2 v_tex;
+      void main() {
+        vec2 zeroToOne = a_pos / u_resolution;
+        vec2 clipSpace = zeroToOne * 2.0 - 1.0;
+        gl_Position = vec4(clipSpace * vec2(1.0, -1.0), 0.0, 1.0);
+        v_tex = a_tex;
+      }
+    `;
+
+    const fsSource = `
+      precision mediump float;
+      uniform sampler2D u_tex;
+      varying vec2 v_tex;
+      void main() {
+        gl_FragColor = texture2D(u_tex, v_tex);
+      }
+    `;
+
+    const compileShader = (type, src) => {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, src);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        const info = gl.getShaderInfoLog(shader);
+        gl.deleteShader(shader);
+        throw new Error(info || "Shader compile error");
+      }
+      return shader;
     };
 
-    const state = {
-      zoom: 4,
-      originX: 0,
-      originY: 0,
+    const program = gl.createProgram();
+    gl.attachShader(program, compileShader(gl.VERTEX_SHADER, vsSource));
+    gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, fsSource));
+    gl.linkProgram(program);
+    gl.useProgram(program);
+
+    const aPosLoc = gl.getAttribLocation(program, "a_pos");
+    const aTexLoc = gl.getAttribLocation(program, "a_tex");
+    const uResLoc = gl.getUniformLocation(program, "u_resolution");
+    const uTexLoc = gl.getUniformLocation(program, "u_tex");
+
+    const posBuf = gl.createBuffer();
+    const texBuf = gl.createBuffer();
+    const mapTexture = gl.createTexture();
+
+    gl.bindTexture(gl.TEXTURE_2D, mapTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+    // Coordinate helpers in zoom-4 world pixels (8192 x 3584)
+    const lonToWorldX4 = (lon) => ((lon + 180) / 360) * WORLD_W4;
+    const latToWorldY4 = (lat) => ((TOP_LAT - lat) / (TOP_LAT - BOTTOM_LAT)) * WORLD_H4;
+
+    // Camera stores continuous zoom (2.0..4.0) and viewport top-left in world-4 pixels
+    const cam = {
+      zoom: 2.5,
+      worldX4: 0,
+      worldY4: 0,
       viewW: wrapEl.clientWidth || 800,
       viewH: wrapEl.clientHeight || 460,
-      dpr: Math.min(window.devicePixelRatio || 1, 2)
+      dpr: Math.min(window.devicePixelRatio || 1, 2),
+      dirty: true
     };
 
-    const clampOrigin = () => {
-      const mapW = worldWidthAtZoom(state.zoom);
-      const mapH = (14 * TILE_SIZE) * Math.pow(2, state.zoom - 4);
-      if (mapW <= state.viewW) {
-        state.originX = (mapW - state.viewW) / 2;
+    const getScaleFromZ4 = (z = cam.zoom) => Math.pow(2, z - 4);
+
+    const clampCamera = () => {
+      const scale = getScaleFromZ4();
+      const visibleWorldW4 = cam.viewW / scale;
+      const visibleWorldH4 = cam.viewH / scale;
+
+      if (visibleWorldW4 >= WORLD_W4) {
+        cam.worldX4 = (WORLD_W4 - visibleWorldW4) / 2;
       } else {
-        state.originX = Math.max(0, Math.min(mapW - state.viewW, state.originX));
+        cam.worldX4 = Math.max(0, Math.min(WORLD_W4 - visibleWorldW4, cam.worldX4));
       }
-      if (mapH <= state.viewH) {
-        state.originY = (mapH - state.viewH) / 2;
+
+      if (visibleWorldH4 >= WORLD_H4) {
+        cam.worldY4 = (WORLD_H4 - visibleWorldH4) / 2;
       } else {
-        state.originY = Math.max(0, Math.min(mapH - state.viewH, state.originY));
+        cam.worldY4 = Math.max(0, Math.min(WORLD_H4 - visibleWorldH4, cam.worldY4));
       }
     };
 
-    const updateZoomButtons = () => {
-      if (zoomInBtn) {
-        const atMax = state.zoom >= MAX_ZOOM;
-        zoomInBtn.disabled = atMax;
-        zoomInBtn.style.opacity = atMax ? "0.45" : "1";
-        zoomInBtn.style.cursor = atMax ? "default" : "pointer";
-      }
-      if (zoomOutBtn) {
-        const atMin = state.zoom <= MIN_ZOOM;
-        zoomOutBtn.disabled = atMin;
-        zoomOutBtn.style.opacity = atMin ? "0.45" : "1";
-        zoomOutBtn.style.cursor = atMin ? "default" : "pointer";
-      }
+    const resizeViewport = () => {
+      cam.viewW = wrapEl.clientWidth || 800;
+      cam.viewH = wrapEl.clientHeight || 460;
+      cam.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(cam.viewW * cam.dpr);
+      canvas.height = Math.round(cam.viewH * cam.dpr);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      clampCamera();
+      cam.dirty = true;
     };
 
-    const resizeCanvas = () => {
-      state.viewW = wrapEl.clientWidth || 800;
-      state.viewH = wrapEl.clientHeight || 460;
-      state.dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(state.viewW * state.dpr);
-      canvas.height = Math.round(state.viewH * state.dpr);
-      clampOrigin();
-    };
-
-    // Initial center around markers
     const lats = markers.map((m) => m.lat);
     const lons = markers.map((m) => m.lon);
     const centerLat = (Math.min(...lats) + Math.max(...lats)) / 2;
     const centerLon = (Math.min(...lons) + Math.max(...lons)) / 2;
-    resizeCanvas();
-    state.originX = lonToWorldX4(centerLon) - state.viewW / 2;
-    state.originY = latToWorldY4(centerLat) - state.viewH / 2;
-    clampOrigin();
+    resizeViewport();
+    const initScale = getScaleFromZ4();
+    cam.worldX4 = lonToWorldX4(centerLon) - (cam.viewW / initScale) / 2;
+    cam.worldY4 = latToWorldY4(centerLat) - (cam.viewH / initScale) / 2;
+    clampCamera();
 
-    const tileCache = new Map();
+    // Build a texture source: prefers single world image if available, else composites zoom-4 tiles
+    let texSource = null; // HTMLImageElement or HTMLCanvasElement
+    let texW = WORLD_W4;
+    let texH = WORLD_H4;
+    let textureReady = false;
     let tileErrors = 0;
 
-    const getTile = (z, x, y) => {
-      const key = `${z}/${x}/${y}`;
-      if (tileCache.has(key)) return tileCache.get(key);
+    const uploadTextureSource = (src, w, h) => {
+      texSource = src;
+      texW = w;
+      texH = h;
+      gl.bindTexture(gl.TEXTURE_2D, mapTexture);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+      textureReady = true;
+      if (tFirstReady === null) {
+        tFirstReady = Math.round(performance.now() - tStart);
+      }
+      cam.dirty = true;
+    };
 
-      const entry = { img: new Image(), loaded: false, failed: false };
-      entry.img.decoding = "async";
-      entry.img.onload = () => {
-        entry.loaded = true;
-        if (tFirstTile === null) {
-          tFirstTile = Math.round(performance.now() - tStart);
+    const buildFromZoom4Tiles = () => {
+      const offscreen = document.createElement("canvas");
+      offscreen.width = WORLD_W4;
+      offscreen.height = WORLD_H4;
+      const octx = offscreen.getContext("2d");
+      octx.fillStyle = "#1e293b";
+      octx.fillRect(0, 0, WORLD_W4, WORLD_H4);
+
+      const cols = Math.ceil(WORLD_W4 / TILE_SIZE); // 32
+      const rows = Math.ceil(WORLD_H4 / TILE_SIZE); // 14
+      let loadedCount = 0;
+
+      for (let ty = 0; ty < rows; ty++) {
+        for (let tx = 0; tx < cols; tx++) {
+          const img = new Image();
+          img.decoding = "async";
+          img.onload = () => {
+            octx.drawImage(img, tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+            loadedCount += 1;
+            if (!textureReady || loadedCount % 8 === 0 || loadedCount === cols * rows) {
+              uploadTextureSource(offscreen, WORLD_W4, WORLD_H4);
+            }
+          };
+          img.onerror = () => {
+            tileErrors += 1;
+          };
+          img.src = TILE_URL
+            .replace("{z}", "4")
+            .replace("{x}", String(tx))
+            .replace("{y}", String(ty));
         }
-        draw();
-      };
-      entry.img.onerror = () => {
-        entry.failed = true;
-        tileErrors += 1;
-      };
-      entry.img.src = TILE_URL
-        .replace("{z}", String(z))
-        .replace("{x}", String(x))
-        .replace("{y}", String(y));
+      }
+    };
 
-      tileCache.set(key, entry);
-      return entry;
+    const probeImg = new Image();
+    probeImg.decoding = "async";
+    probeImg.onload = () => {
+      uploadTextureSource(probeImg, probeImg.naturalWidth || WORLD_W4, probeImg.naturalHeight || WORLD_H4);
+    };
+    probeImg.onerror = () => {
+      buildFromZoom4Tiles();
+    };
+    probeImg.src = WORLD_IMAGE_URL;
+
+    const latLonToScreen = (lat, lon) => {
+      const scale = getScaleFromZ4();
+      return {
+        x: (lonToWorldX4(lon) - cam.worldX4) * scale,
+        y: (latToWorldY4(lat) - cam.worldY4) * scale
+      };
     };
 
     const assimilateMarkers = () => {
       const clusters = [];
       for (const item of markers) {
-        const pt = latLonToScreen(item.lat, item.lon, state);
+        const pt = latLonToScreen(item.lat, item.lon);
         let target = null;
 
         for (const c of clusters) {
-          const cpt = latLonToScreen(c.lat, c.lon, state);
+          const cpt = latLonToScreen(c.lat, c.lon);
           if (Math.hypot(pt.x - cpt.x, pt.y - cpt.y) < OVERLAP_THRESHOLD_PX) {
             target = c;
             break;
@@ -225,7 +321,10 @@
           clusters.push({ lat: item.lat, lon: item.lon, places: [item] });
         }
       }
-      return clusters;
+      return clusters.map((c) => {
+        const pt = latLonToScreen(c.lat, c.lon);
+        return { ...c, sx: pt.x, sy: pt.y };
+      });
     };
 
     let renderedClusters = [];
@@ -269,130 +368,100 @@
       popupEl.style.display = "block";
       const popW = popupEl.offsetWidth || 240;
       const popH = popupEl.offsetHeight || 120;
-      const left = Math.max(8, Math.min(state.viewW - popW - 8, sx + 12));
-      const top = Math.max(8, Math.min(state.viewH - popH - 8, sy - popH / 2));
+      const left = Math.max(8, Math.min(cam.viewW - popW - 8, sx + 12));
+      const top = Math.max(8, Math.min(cam.viewH - popH - 8, sy - popH / 2));
       popupEl.style.left = `${Math.round(left)}px`;
       popupEl.style.top = `${Math.round(top)}px`;
     };
 
-    const draw = () => {
-      ctx.save();
-      ctx.scale(state.dpr, state.dpr);
-      ctx.fillStyle = "#1e293b";
-      ctx.fillRect(0, 0, state.viewW, state.viewH);
-
-      const z = state.zoom;
-      const mapW = worldWidthAtZoom(z);
-      const mapH = (14 * TILE_SIZE) * Math.pow(2, z - 4);
-      const maxTileX = Math.max(0, Math.ceil(mapW / TILE_SIZE) - 1);
-      const maxTileY = Math.max(0, Math.ceil(mapH / TILE_SIZE) - 1);
-
-      const startX = Math.max(0, Math.floor(state.originX / TILE_SIZE));
-      const endX = Math.min(maxTileX, Math.floor((state.originX + state.viewW) / TILE_SIZE));
-      const startY = Math.max(0, Math.floor(state.originY / TILE_SIZE));
-      const endY = Math.min(maxTileY, Math.floor((state.originY + state.viewH) / TILE_SIZE));
-
-      for (let ty = startY; ty <= endY; ty++) {
-        for (let tx = startX; tx <= endX; tx++) {
-          const dx = Math.round(tx * TILE_SIZE - state.originX);
-          const dy = Math.round(ty * TILE_SIZE - state.originY);
-          const tile = getTile(z, tx, ty);
-          if (tile.loaded) {
-            ctx.drawImage(tile.img, dx, dy, TILE_SIZE, TILE_SIZE);
-          }
-        }
+    const updateZoomButtons = () => {
+      if (zoomInBtn) {
+        const atMax = cam.zoom >= MAX_ZOOM - 1e-4;
+        zoomInBtn.disabled = atMax;
+        zoomInBtn.style.opacity = atMax ? "0.45" : "1";
+        zoomInBtn.style.cursor = atMax ? "default" : "pointer";
       }
-
-      renderedClusters = assimilateMarkers().map((c) => {
-        const pt = latLonToScreen(c.lat, c.lon, state);
-        return { ...c, sx: pt.x, sy: pt.y };
-      });
-
-      for (const c of renderedClusters) {
-        if (c.sx < -20 || c.sx > state.viewW + 20 || c.sy < -20 || c.sy > state.viewH + 20) continue;
-        const isAssimilated = c.places.length > 1;
-        ctx.beginPath();
-        ctx.arc(c.sx, c.sy, 7, 0, Math.PI * 2);
-        ctx.fillStyle = isAssimilated ? "#C2410C" : "#E5853B";
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = "#ffffff";
-        ctx.stroke();
+      if (zoomOutBtn) {
+        const atMin = cam.zoom <= MIN_ZOOM + 1e-4;
+        zoomOutBtn.disabled = atMin;
+        zoomOutBtn.style.opacity = atMin ? "0.45" : "1";
+        zoomOutBtn.style.cursor = atMin ? "default" : "pointer";
       }
-
-      ctx.restore();
-      updateZoomButtons();
-
-      setMetricsText(
-        `Canvas map | z=${state.zoom} | first tile: ${tFirstTile !== null ? `${tFirstTile} ms` : "n/a"} | tile errors: ${tileErrors}`
-      );
     };
 
-    const setZoomAtPoint = (nextZoom, px, py) => {
+    const setContinuousZoomAtPoint = (nextZoom, px, py) => {
       const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
-      if (clamped === state.zoom) return;
-      const factor = Math.pow(2, clamped - state.zoom);
-      state.originX = (state.originX + px) * factor - px;
-      state.originY = (state.originY + py) * factor - py;
-      state.zoom = clamped;
-      clampOrigin();
+      if (Math.abs(clamped - cam.zoom) < 1e-5) return;
+      const oldScale = getScaleFromZ4(cam.zoom);
+      const newScale = getScaleFromZ4(clamped);
+
+      // Keep the world coordinate under screen point (px, py) anchored
+      const anchorWorldX4 = cam.worldX4 + px / oldScale;
+      const anchorWorldY4 = cam.worldY4 + py / oldScale;
+
+      cam.zoom = clamped;
+      cam.worldX4 = anchorWorldX4 - px / newScale;
+      cam.worldY4 = anchorWorldY4 - py / newScale;
+      clampCamera();
       closePopup();
-      draw();
+      cam.dirty = true;
     };
 
     if (zoomInBtn) {
       zoomInBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        setZoomAtPoint(state.zoom + 1, state.viewW / 2, state.viewH / 2);
+        setContinuousZoomAtPoint(cam.zoom + 0.35, cam.viewW / 2, cam.viewH / 2);
       });
     }
 
     if (zoomOutBtn) {
       zoomOutBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        setZoomAtPoint(state.zoom - 1, state.viewW / 2, state.viewH / 2);
+        setContinuousZoomAtPoint(cam.zoom - 0.35, cam.viewW / 2, cam.viewH / 2);
       });
     }
 
-    // Mouse / pointer drag & click-to-open-popup (touch handled explicitly for pinch + pan)
-    let dragging = false;
-    let movedDuringDrag = false;
-    let lastX = 0;
-    let lastY = 0;
+    // Mouse drag & click
+    let mouseDragging = false;
+    let mouseMoved = false;
+    let lastMouseX = 0;
+    let lastMouseY = 0;
 
     canvas.addEventListener("pointerdown", (e) => {
       if (e.pointerType === "touch") return;
-      dragging = true;
-      movedDuringDrag = false;
-      lastX = e.clientX;
-      lastY = e.clientY;
+      mouseDragging = true;
+      mouseMoved = false;
+      lastMouseX = e.clientX;
+      lastMouseY = e.clientY;
       canvas.setPointerCapture(e.pointerId);
       canvas.style.cursor = "grabbing";
     });
 
     canvas.addEventListener("pointermove", (e) => {
-      if (e.pointerType === "touch" || !dragging) return;
-      const dx = e.clientX - lastX;
-      const dy = e.clientY - lastY;
-      if (Math.hypot(dx, dy) > 4) movedDuringDrag = true;
-      lastX = e.clientX;
-      lastY = e.clientY;
-      state.originX -= dx;
-      state.originY -= dy;
-      clampOrigin();
+      if (e.pointerType === "touch" || !mouseDragging) return;
+      const dx = e.clientX - lastMouseX;
+      const dy = e.clientY - lastMouseY;
+      if (Math.hypot(dx, dy) > 4) mouseMoved = true;
+      lastMouseX = e.clientX;
+      lastMouseY = e.clientY;
+
+      const scale = getScaleFromZ4();
+      cam.worldX4 -= dx / scale;
+      cam.worldY4 -= dy / scale;
+      clampCamera();
       closePopup();
-      draw();
+      cam.dirty = true;
     });
 
     canvas.addEventListener("pointerup", (e) => {
-      if (e.pointerType === "touch" || !dragging) return;
-      dragging = false;
+      if (e.pointerType === "touch" || !mouseDragging) return;
+      mouseDragging = false;
       canvas.style.cursor = "grab";
-      if (!movedDuringDrag) {
+      if (!mouseMoved) {
         const rect = canvas.getBoundingClientRect();
         const px = e.clientX - rect.left;
         const py = e.clientY - rect.top;
-        const hit = renderedClusters.find((c) => Math.hypot(c.sx - px, c.sy - py) <= 12);
+        const hit = renderedClusters.find((c) => Math.hypot(c.sx - px, c.sy - py) <= 13);
         if (hit) {
           openPopupForCluster(hit, hit.sx, hit.sy);
         } else {
@@ -401,16 +470,16 @@
       }
     });
 
-    // Touch support: single-finger pan/tap + two-finger pinch zoom
+    // Touch single-finger pan/tap + smooth continuous two-finger pinch zoom
     let touchMode = null; // "pan" | "pinch"
     let touchMoved = false;
     let touchLastX = 0;
     let touchLastY = 0;
-    let pinchStartDist = 0;
-    let pinchAccumulatedScale = 1;
+    let pinchStartDist = 1;
+    let pinchStartZoom = cam.zoom;
 
-    const getTouchDistance = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
-    const getTouchMidpoint = (t1, t2, rect) => ({
+    const getTouchDist = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+    const getTouchMid = (t1, t2, rect) => ({
       x: (t1.clientX + t2.clientX) / 2 - rect.left,
       y: (t1.clientY + t2.clientY) / 2 - rect.top
     });
@@ -425,8 +494,8 @@
       } else if (e.touches.length >= 2) {
         touchMode = "pinch";
         touchMoved = true;
-        pinchStartDist = Math.max(10, getTouchDistance(e.touches[0], e.touches[1]));
-        pinchAccumulatedScale = 1;
+        pinchStartDist = Math.max(10, getTouchDist(e.touches[0], e.touches[1]));
+        pinchStartZoom = cam.zoom;
       }
     }, { passive: false });
 
@@ -438,26 +507,21 @@
         if (Math.hypot(dx, dy) > 4) touchMoved = true;
         touchLastX = e.touches[0].clientX;
         touchLastY = e.touches[0].clientY;
-        state.originX -= dx;
-        state.originY -= dy;
-        clampOrigin();
+
+        const scale = getScaleFromZ4();
+        cam.worldX4 -= dx / scale;
+        cam.worldY4 -= dy / scale;
+        clampCamera();
         closePopup();
-        draw();
+        cam.dirty = true;
       } else if (e.touches.length >= 2) {
         touchMode = "pinch";
-        const dist = Math.max(10, getTouchDistance(e.touches[0], e.touches[1]));
-        const ratio = dist / pinchStartDist;
+        const dist = Math.max(10, getTouchDist(e.touches[0], e.touches[1]));
         const rect = canvas.getBoundingClientRect();
-        const mid = getTouchMidpoint(e.touches[0], e.touches[1], rect);
-
-        // Step up a zoom level when pinching out past ~1.35x, down when pinching in below ~0.72x
-        if (ratio > 1.35 * pinchAccumulatedScale && state.zoom < MAX_ZOOM) {
-          pinchAccumulatedScale *= 1.35;
-          setZoomAtPoint(state.zoom + 1, mid.x, mid.y);
-        } else if (ratio < 0.72 * pinchAccumulatedScale && state.zoom > MIN_ZOOM) {
-          pinchAccumulatedScale *= 0.72;
-          setZoomAtPoint(state.zoom - 1, mid.x, mid.y);
-        }
+        const mid = getTouchMid(e.touches[0], e.touches[1], rect);
+        // Continuous zoom delta in zoom-level units: log2(dist / pinchStartDist)
+        const zoomDelta = Math.log2(dist / pinchStartDist);
+        setContinuousZoomAtPoint(pinchStartZoom + zoomDelta, mid.x, mid.y);
       }
     }, { passive: false });
 
@@ -468,7 +532,7 @@
           const rect = canvas.getBoundingClientRect();
           const px = e.changedTouches[0].clientX - rect.left;
           const py = e.changedTouches[0].clientY - rect.top;
-          const hit = renderedClusters.find((c) => Math.hypot(c.sx - px, c.sy - py) <= 12);
+          const hit = renderedClusters.find((c) => Math.hypot(c.sx - px, c.sy - py) <= 13);
           if (hit) {
             openPopupForCluster(hit, hit.sx, hit.sy);
           } else {
@@ -489,15 +553,85 @@
       const rect = canvas.getBoundingClientRect();
       const px = e.clientX - rect.left;
       const py = e.clientY - rect.top;
-      setZoomAtPoint(state.zoom + (e.deltaY < 0 ? 1 : -1), px, py);
+      const step = e.deltaY < 0 ? 0.25 : -0.25;
+      setContinuousZoomAtPoint(cam.zoom + step, px, py);
     }, { passive: false });
 
     window.addEventListener("resize", () => {
-      resizeCanvas();
+      resizeViewport();
       closePopup();
-      draw();
     });
 
-    draw();
+    const renderFrame = () => {
+      if (cam.dirty) {
+        cam.dirty = false;
+        gl.clearColor(0.118, 0.161, 0.231, 1.0); // #1e293b
+        gl.clear(gl.COLOR_BUFFER_BIT);
+
+        if (textureReady && texSource) {
+          const scale = getScaleFromZ4();
+          const visW4 = cam.viewW / scale;
+          const visH4 = cam.viewH / scale;
+
+          // Map world-4 coordinates into normalized texture UV [0..1]
+          const u0 = cam.worldX4 / WORLD_W4;
+          const u1 = (cam.worldX4 + visW4) / WORLD_W4;
+          const v0 = cam.worldY4 / WORLD_H4;
+          const v1 = (cam.worldY4 + visH4) / WORLD_H4;
+
+          const x0 = 0;
+          const y0 = 0;
+          const x1 = cam.viewW;
+          const y1 = cam.viewH;
+
+          const vertices = new Float32Array([
+            x0, y0,
+            x1, y0,
+            x0, y1,
+            x0, y1,
+            x1, y0,
+            x1, y1
+          ]);
+
+          const texCoords = new Float32Array([
+            u0, v0,
+            u1, v0,
+            u0, v1,
+            u0, v1,
+            u1, v0,
+            u1, v1
+          ]);
+
+          gl.uniform2f(uResLoc, cam.viewW, cam.viewH);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, mapTexture);
+          gl.uniform1i(uTexLoc, 0);
+
+          gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.DYNAMIC_DRAW);
+          gl.enableVertexAttribArray(aPosLoc);
+          gl.vertexAttribPointer(aPosLoc, 2, gl.FLOAT, false, 0, 0);
+
+          gl.bindBuffer(gl.ARRAY_BUFFER, texBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, texCoords, gl.DYNAMIC_DRAW);
+          gl.enableVertexAttribArray(aTexLoc);
+          gl.vertexAttribPointer(aTexLoc, 2, gl.FLOAT, false, 0, 0);
+
+          gl.drawArrays(gl.TRIANGLES, 0, 6);
+        }
+
+        renderedClusters = assimilateMarkers();
+        updateZoomButtons();
+        setMetricsText(
+          `WebGL map | z=${cam.zoom.toFixed(2)} | clusters=${renderedClusters.length}` +
+          ` | first ready: ${tFirstReady !== null ? `${tFirstReady} ms` : "loading"}` +
+          (tileErrors ? ` | tile errors: ${tileErrors}` : "")
+        );
+      }
+
+      requestAnimationFrame(renderFrame);
+    };
+
+    requestAnimationFrame(renderFrame);
   })();
 </script>
