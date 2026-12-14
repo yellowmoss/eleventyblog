@@ -5,6 +5,27 @@
   <div id="places-lat-links" class="places-lat-links"></div>
 </section>
 
+<style>
+  .place-popup-body {
+    max-height: 260px;
+    overflow-y: auto;
+    min-width: 220px;
+    max-width: 300px;
+  }
+  .place-popup-group + .place-popup-group {
+    margin-top: 0.65rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid rgba(0, 0, 0, 0.12);
+  }
+  .popup-place-title {
+    font-weight: 700;
+    margin-bottom: 0.35rem;
+  }
+  .popup-link + .popup-link {
+    margin-top: 0.35rem;
+  }
+</style>
+
 <link rel="stylesheet" href="/leaflet.css" />
 <script src="/leaflet.js"></script>
 <script>
@@ -21,6 +42,7 @@
     const TOP_LAT = 80.69;
     const BOTTOM_LAT = -76.81;
     const DEG_TO_PROJ = 8192 / (360 * 256);
+    const OVERLAP_THRESHOLD_PX = 15;
 
     const mapEl = document.getElementById("places-map");
     const metricsEl = document.getElementById("places-map-metrics");
@@ -199,57 +221,111 @@
 
       tileLayer.addTo(map);
 
-      for (const place of markers) {
+      const markerLayer = L.layerGroup().addTo(map);
+
+      const assimilateMarkers = (items, thresholdPx) => {
+        const clusters = [];
+
+        for (const item of items) {
+          const pt = map.latLngToLayerPoint([item.lat, item.lon]);
+          let target = null;
+
+          for (const cluster of clusters) {
+            const anchorPt = map.latLngToLayerPoint([cluster.lat, cluster.lon]);
+            if (pt.distanceTo(anchorPt) < thresholdPx) {
+              target = cluster;
+              break;
+            }
+          }
+
+          if (target) {
+            target.places.push(item);
+          } else {
+            clusters.push({
+              lat: item.lat,
+              lon: item.lon,
+              places: [item]
+            });
+          }
+        }
+
+        return clusters;
+      };
+
+      const buildClusterPopup = (cluster) => {
         const popupBody = document.createElement("div");
         popupBody.className = "place-popup-body";
 
-        const titleEl = document.createElement("div");
-        titleEl.className = "popup-place-title";
-        titleEl.textContent = place.name;
-        popupBody.appendChild(titleEl);
+        for (const place of cluster.places) {
+          const groupEl = document.createElement("div");
+          groupEl.className = "place-popup-group";
 
-        for (const p of place.pages || []) {
-          const rowEl = document.createElement("div");
-          rowEl.className = "popup-link";
-          rowEl.style.display = "flex";
-          rowEl.style.alignItems = "center";
-          rowEl.style.gap = "0.5rem";
+          const titleEl = document.createElement("div");
+          titleEl.className = "popup-place-title";
+          titleEl.textContent =
+            cluster.places.length > 1
+              ? `${place.name} (${(place.pages || []).length})`
+              : place.name;
+          groupEl.appendChild(titleEl);
 
-          if (p.thumb) {
-            const thumbLink = document.createElement("a");
-            thumbLink.href = p.url;
-            thumbLink.style.display = "inline-flex";
-            thumbLink.style.flex = "0 0 auto";
+          for (const p of place.pages || []) {
+            const rowEl = document.createElement("div");
+            rowEl.className = "popup-link";
+            rowEl.style.display = "flex";
+            rowEl.style.alignItems = "center";
+            rowEl.style.gap = "0.5rem";
 
-            const thumbEl = document.createElement("img");
-            thumbEl.src = p.thumb;
-            thumbEl.alt = p.title;
-            thumbEl.width = 120;
-            thumbEl.height = 120;
-            thumbEl.loading = "lazy";
-            thumbEl.style.cssText =
-              "width: 60px; height: 60px; object-fit: cover; border-radius: 4px; display: block;";
-            thumbLink.appendChild(thumbEl);
-            rowEl.appendChild(thumbLink);
+            if (p.thumb) {
+              const thumbLink = document.createElement("a");
+              thumbLink.href = p.url;
+              thumbLink.style.display = "inline-flex";
+              thumbLink.style.flex = "0 0 auto";
+
+              const thumbEl = document.createElement("img");
+              thumbEl.src = p.thumb;
+              thumbEl.alt = p.title || place.name;
+              thumbEl.width = 120;
+              thumbEl.height = 120;
+              thumbEl.loading = "lazy";
+              thumbEl.style.cssText =
+                "width: 60px; height: 60px; object-fit: cover; border-radius: 4px; display: block;";
+              thumbLink.appendChild(thumbEl);
+              rowEl.appendChild(thumbLink);
+            }
+
+            const linkEl = document.createElement("a");
+            linkEl.href = p.url;
+            linkEl.textContent = p.title;
+            rowEl.appendChild(linkEl);
+            groupEl.appendChild(rowEl);
           }
 
-          const linkEl = document.createElement("a");
-          linkEl.href = p.url;
-          linkEl.textContent = p.title;
-          rowEl.appendChild(linkEl);
-          popupBody.appendChild(rowEl);
+          popupBody.appendChild(groupEl);
         }
 
-        L.circleMarker([place.lat, place.lon], {
-          radius: 7,
-          color: "#ffffff",
-          weight: 2,
-          fillColor: "#E5853B",
-          fillOpacity: 1
-        })
-          .bindPopup(popupBody)
-          .addTo(map);
-      }
+        return popupBody;
+      };
+
+      const renderAssimilatedMarkers = () => {
+        markerLayer.clearLayers();
+        const clusters = assimilateMarkers(markers, OVERLAP_THRESHOLD_PX);
+
+        for (const cluster of clusters) {
+          const isAssimilated = cluster.places.length > 1;
+          L.circleMarker([cluster.lat, cluster.lon], {
+            radius: 7,
+            color: "#ffffff",
+            weight: 2,
+            fillColor: isAssimilated ? "#C2410C" : "#E5853B",
+            fillOpacity: 1
+          })
+            .bindPopup(buildClusterPopup(cluster), { maxWidth: 320 })
+            .addTo(markerLayer);
+        }
+      };
+
+      renderAssimilatedMarkers();
+      map.on("zoomend", renderAssimilatedMarkers);
     } catch (err) {
       showFallbackMessage(`Map error: ${err?.message || err}`);
     }
