@@ -1,4 +1,4 @@
-<div id="places-map" style="height: 460px; margin-bottom: 1.75rem; opacity: 0; pointer-events: none;"></div>
+<div id="places-map" style="height: 460px; margin-bottom: 1.75rem; opacity: 0; pointer-events: none; background: #1e293b;"></div>
 <p id="places-map-metrics" style="font-size: 0.85rem; opacity: 0.8; margin-top: -1rem; margin-bottom: 1.5rem;"></p>
 <section class="places-lat-index" aria-labelledby="places-lat-heading">
   <h2 id="places-lat-heading">Places north to south</h2>
@@ -6,6 +6,9 @@
 </section>
 
 <style>
+  #places-map .leaflet-tile {
+    outline: 1px solid transparent;
+  }
   .place-popup-body {
     max-height: 260px;
     overflow-y: auto;
@@ -137,6 +140,20 @@
     }
 
     try {
+      // Prevent 1px subpixel gaps between adjacent tiles on mobile/high-DPI screens
+      if (L.GridLayer && L.GridLayer.prototype._initTile && !L.GridLayer.prototype._seamPatched) {
+        const origInitTile = L.GridLayer.prototype._initTile;
+        L.GridLayer.include({
+          _seamPatched: true,
+          _initTile: function (tile) {
+            origInitTile.call(this, tile);
+            const tileSize = this.getTileSize();
+            tile.style.width = `${tileSize.x + 1}px`;
+            tile.style.height = `${tileSize.y + 1}px`;
+          }
+        });
+      }
+
       const EquirectangularCropped = L.extend({}, L.CRS, {
         code: "EQUIRECTANGULAR:CROPPED",
         projection: L.Projection.LonLat,
@@ -173,6 +190,7 @@
         zoom: initialZoom,
         minZoom: 2,
         maxZoom: 4,
+        zoomSnap: 1,
         scrollWheelZoom: false,
         maxBounds: mapBounds,
         maxBoundsViscosity: 1.0
