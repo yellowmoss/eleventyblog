@@ -1,18 +1,5 @@
-<div id="places-map-wrap" style="position: relative; height: 460px; margin-bottom: 1.75rem; background: #1e293b; overflow: hidden; border-radius: 6px; touch-action: none;">
-  <div id="places-map" style="width: 100%; height: 100%;"></div>
-  <div id="places-map-zoom-controls" style="position: absolute; top: 0.65rem; right: 0.65rem; z-index: 10; display: flex; flex-direction: column; gap: 0.35rem;">
-    <button id="places-zoom-in" type="button" aria-label="Zoom in" style="width: 34px; height: 34px; border: 1px solid rgba(17, 24, 39, 0.2); border-radius: 6px; background: #ffffff; color: #111827; font-size: 1.15rem; font-weight: 700; line-height: 1; cursor: pointer; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);">+</button>
-    <button id="places-zoom-out" type="button" aria-label="Zoom out" style="width: 34px; height: 34px; border: 1px solid rgba(17, 24, 39, 0.2); border-radius: 6px; background: #ffffff; color: #111827; font-size: 1.15rem; font-weight: 700; line-height: 1; cursor: pointer; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);">&minus;</button>
-  </div>
-</div>
-<p id="places-map-metrics" style="font-size: 0.85rem; opacity: 0.8; margin-top: -1rem; margin-bottom: 1.5rem;"></p>
-<section class="places-lat-index" aria-labelledby="places-lat-heading">
-  <h2 id="places-lat-heading">Places north to south</h2>
-  <div id="places-lat-links" class="places-lat-links"></div>
-</section>
-
-<link href="https://unpkg.com/maplibre-gl@latest/dist/maplibre-gl.css" rel="stylesheet" />
-<script src="https://unpkg.com/maplibre-gl@latest/dist/maplibre-gl.js"></script>
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script>
   (() => {
     const tStart = performance.now();
@@ -37,12 +24,21 @@
     };
 
     const showFallbackMessage = (msg) => {
+      const existing = wrapEl.querySelector("[data-map-fallback]");
+      if (existing) existing.remove();
       const fallback = document.createElement("div");
-      fallback.style.cssText = "padding: 1rem; color: #f8fafc;";
+      fallback.setAttribute("data-map-fallback", "1");
+      fallback.style.cssText = "position:relative;z-index:20;padding:1rem;color:#f8fafc;background:rgba(15,23,42,0.85);";
       fallback.textContent = msg;
       wrapEl.appendChild(fallback);
-      setMetricsText(`Map render failed after ${Math.round(performance.now() - tStart)} ms.`);
+      setMetricsText(`Map render failed after ${Math.round(performance.now() - tStart)} ms: ${msg}`);
     };
+
+    window.addEventListener("error", (ev) => {
+      if (ev?.message) {
+        showFallbackMessage(ev.message);
+      }
+    });
 
     const getPlaceName = (meta, fallbackId) => {
       return meta?.names?.en || meta?.name || fallbackId;
@@ -104,7 +100,7 @@
     }
 
     if (typeof maplibregl === "undefined") {
-      showFallbackMessage("MapLibre GL JS failed to load.");
+      showFallbackMessage("MapLibre GL JS failed to load (maplibregl undefined).");
       return;
     }
 
@@ -129,35 +125,41 @@
       }))
     };
 
+    let map;
     let tileErrors = 0;
 
-    const map = new maplibregl.Map({
-      container: mapContainer,
-      center: [centerLon, centerLat],
-      zoom: 2.5,
-      minZoom: MIN_ZOOM,
-      maxZoom: MAX_ZOOM,
-      renderWorldCopies: false,
-      style: {
-        version: 8,
-        sources: {
-          "world-tiles": {
-            type: "raster",
-            tiles: [TILE_URL],
-            tileSize: TILE_SIZE,
-            minzoom: MIN_ZOOM,
-            maxzoom: MAX_ZOOM
-          }
-        },
-        layers: [
-          {
-            id: "world-raster-layer",
-            type: "raster",
-            source: "world-tiles"
-          }
-        ]
-      }
-    });
+    try {
+      map = new maplibregl.Map({
+        container: mapContainer,
+        center: [centerLon, centerLat],
+        zoom: 2.5,
+        minZoom: MIN_ZOOM,
+        maxZoom: MAX_ZOOM,
+        renderWorldCopies: false,
+        style: {
+          version: 8,
+          sources: {
+            "world-tiles": {
+              type: "raster",
+              tiles: [TILE_URL],
+              tileSize: TILE_SIZE,
+              minzoom: MIN_ZOOM,
+              maxzoom: MAX_ZOOM
+            }
+          },
+          layers: [
+            {
+              id: "world-raster-layer",
+              type: "raster",
+              source: "world-tiles"
+            }
+          ]
+        }
+      });
+    } catch (err) {
+      showFallbackMessage(err?.message || String(err));
+      return;
+    }
 
     const updateMetrics = () => {
       const renderedPts = map.isStyleLoaded() && map.getLayer("places-points")
@@ -203,31 +205,36 @@
     map.on("error", (e) => {
       if (e?.error?.status || e?.sourceId === "world-tiles") {
         tileErrors += 1;
-        updateMetrics();
       }
+      updateMetrics();
     });
 
     map.on("load", () => {
       if (tFirstReady === null) {
         tFirstReady = Math.round(performance.now() - tStart);
       }
+      map.resize();
 
-      map.addSource("places-source", {
-        type: "geojson",
-        data: geojsonData
-      });
+      if (!map.getSource("places-source")) {
+        map.addSource("places-source", {
+          type: "geojson",
+          data: geojsonData
+        });
+      }
 
-      map.addLayer({
-        id: "places-points",
-        type: "circle",
-        source: "places-source",
-        paint: {
-          "circle-radius": 7,
-          "circle-color": "#E5853B",
-          "circle-stroke-width": 2,
-          "circle-stroke-color": "#ffffff"
-        }
-      });
+      if (!map.getLayer("places-points")) {
+        map.addLayer({
+          id: "places-points",
+          type: "circle",
+          source: "places-source",
+          paint: {
+            "circle-radius": 7,
+            "circle-color": "#E5853B",
+            "circle-stroke-width": 2,
+            "circle-stroke-color": "#ffffff"
+          }
+        });
+      }
 
       map.on("mouseenter", "places-points", () => {
         map.getCanvas().style.cursor = "pointer";
@@ -271,9 +278,17 @@
       updateMetrics();
     });
 
+    window.addEventListener("resize", () => {
+      map.resize();
+      updateMetrics();
+    });
+
     map.on("moveend", () => {
       updateZoomButtons();
       updateMetrics();
     });
+
+    updateZoomButtons();
+    updateMetrics();
   })();
 </script>
