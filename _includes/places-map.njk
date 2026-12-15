@@ -122,8 +122,11 @@
       map.touchZoomRotate.disableRotation();
     }
 
+    // popupTarget holds either:
+    // - { kind: "single", coords: [lon, lat] }
+    // - { kind: "cluster", coords: [lon, lat], clusterId: number, pointCount: number }
     let activePopup = null;
-    let activeSingleMarkerCoords = null;
+    let popupTarget = null;
     let popupWatchRaf = null;
 
     const clearActivePopup = () => {
@@ -134,49 +137,85 @@
       if (activePopup) {
         const p = activePopup;
         activePopup = null;
-        activeSingleMarkerCoords = null;
+        popupTarget = null;
         p.remove();
       }
     };
 
-    const closeSinglePopupIfClustered = () => {
-      if (!activePopup || !activeSingleMarkerCoords || !map.getLayer("places-dots")) return;
-      const projected = map.project(activeSingleMarkerCoords);
-      const pad = 28;
-      const dotHits = map.queryRenderedFeatures(
-        [
-          [projected.x - pad, projected.y - pad],
-          [projected.x + pad, projected.y + pad]
-        ],
-        { layers: ["places-dots"] }
-      );
-      const stillSeparate = dotHits.some((f) => {
-        const c = f.geometry?.coordinates;
-        if (!Array.isArray(c) || c.length < 2) return false;
-        return (
-          Math.abs(c[0] - activeSingleMarkerCoords[0]) < 1e-6 &&
-          Math.abs(c[1] - activeSingleMarkerCoords[1]) < 1e-6
+    const closePopupIfTargetGone = () => {
+      if (!activePopup || !popupTarget) return;
+
+      if (popupTarget.kind === "single") {
+        if (!map.getLayer("places-dots")) return;
+        const projected = map.project(popupTarget.coords);
+        const pad = 28;
+        const dotHits = map.queryRenderedFeatures(
+          [
+            [projected.x - pad, projected.y - pad],
+            [projected.x + pad, projected.y + pad]
+          ],
+          { layers: ["places-dots"] }
         );
-      });
+        const stillSeparate = dotHits.some((f) => {
+          const c = f.geometry?.coordinates;
+          if (!Array.isArray(c) || c.length < 2) return false;
+          return (
+            Math.abs(c[0] - popupTarget.coords[0]) < 1e-6 &&
+            Math.abs(c[1] - popupTarget.coords[1]) < 1e-6
+          );
+        });
 
-      const clusterHits = map.getLayer("clusters")
-        ? map.queryRenderedFeatures(
-            [
-              [projected.x - pad, projected.y - pad],
-              [projected.x + pad, projected.y + pad]
-            ],
-            { layers: ["clusters"] }
-          )
-        : [];
+        const clusterHits = map.getLayer("clusters")
+          ? map.queryRenderedFeatures(
+              [
+                [projected.x - pad, projected.y - pad],
+                [projected.x + pad, projected.y + pad]
+              ],
+              { layers: ["clusters"] }
+            )
+          : [];
 
-      if (!stillSeparate || clusterHits.length > 0) {
-        clearActivePopup();
+        if (!stillSeparate || clusterHits.length > 0) {
+          clearActivePopup();
+        }
+        return;
+      }
+
+      if (popupTarget.kind === "cluster") {
+        if (!map.getLayer("clusters")) return;
+        const projected = map.project(popupTarget.coords);
+        const pad = 34;
+        const clusterHits = map.queryRenderedFeatures(
+          [
+            [projected.x - pad, projected.y - pad],
+            [projected.x + pad, projected.y + pad]
+          ],
+          { layers: ["clusters"] }
+        );
+
+        const sameClusterStillPresent = clusterHits.some((f) => {
+          const props = f.properties || {};
+          const sameId =
+            !Number.isNaN(popupTarget.clusterId) &&
+            Number(props.cluster_id) === popupTarget.clusterId;
+          const sameCountAndNear =
+            Number(props.point_count) === popupTarget.pointCount &&
+            Array.isArray(f.geometry?.coordinates) &&
+            f.geometry.coordinates.length >= 2 &&
+            Math.abs(f.geometry.coordinates[0] - popupTarget.coords[0]) < 2 &&
+            Math.abs(f.geometry.coordinates[1] - popupTarget.coords[1]) < 2;
+          return sameId || sameCountAndNear;
+        });
+
+        if (!sameClusterStillPresent) {
+          clearActivePopup();
+        }
       }
     };
 
-    const schedulePopupClusterCheck = (framesLeft = 6) => {
-      closeSinglePopupIfClustered();
-      if (!activePopup || !activeSingleMarkerCoords || framesLeft <= 0) {
+    const schedulePopupCheck = (framesLeft = 6) => {
+      closePopupIfTargetGone();
+      if (!activePopup || !popupTarget || framesLeft <= 0) {
         popupWatchRaf = null;
         return;
       }
@@ -185,11 +224,11 @@
       }
       popupWatchRaf = requestAnimationFrame(() => {
         popupWatchRaf = null;
-        schedulePopupClusterCheck(framesLeft - 1);
+        schedulePopupCheck(framesLeft - 1);
       });
     };
 
-    const setTrackedPopup = (popup, singleMarkerCoords = null) => {
+    const setTrackedPopup = (popup, target = null) => {
       if (activePopup && activePopup !== popup) {
         activePopup.remove();
       }
@@ -198,12 +237,12 @@
         popupWatchRaf = null;
       }
       activePopup = popup;
-      activeSingleMarkerCoords = singleMarkerCoords;
+      popupTarget = target;
       if (popup) {
         popup.on("close", () => {
           if (activePopup === popup) {
             activePopup = null;
-            activeSingleMarkerCoords = null;
+            popupTarget = null;
             if (popupWatchRaf !== null) {
               cancelAnimationFrame(popupWatchRaf);
               popupWatchRaf = null;
@@ -252,7 +291,7 @@
       map.setZoom(next);
       updateZoomButtons();
       updateMetrics();
-      schedulePopupClusterCheck(8);
+      schedulePopupCheck(8);
     };
 
     zoomInBtn?.addEventListener("click", (e) => {
@@ -398,7 +437,12 @@
           )
           .addTo(map);
 
-        setTrackedPopup(popup, null);
+        setTrackedPopup(popup, {
+          kind: "cluster",
+          coords,
+          clusterId,
+          pointCount
+        });
 
         const popupEl = popup.getElement();
         const zoomBtn = popupEl?.querySelector(".places-cluster-zoom-btn");
@@ -444,12 +488,15 @@
           .setLngLat(coords)
           .setHTML(`<div style="color:#111827;">${html}</div>`)
           .addTo(map);
-        setTrackedPopup(popup, coords);
+        setTrackedPopup(popup, {
+          kind: "single",
+          coords
+        });
       });
 
       map.on("sourcedata", (e) => {
         if (e?.sourceId === "places") {
-          schedulePopupClusterCheck(6);
+          schedulePopupCheck(6);
         }
       });
 
@@ -458,22 +505,23 @@
     });
 
     map.on("zoom", () => {
-      schedulePopupClusterCheck(6);
+      schedulePopupCheck(6);
     });
 
     map.on("zoomend", () => {
       updateZoomButtons();
       updateMetrics();
-      schedulePopupClusterCheck(6);
+      schedulePopupCheck(6);
     });
 
     map.on("move", () => {
-      schedulePopupClusterCheck(4);
+      schedulePopupCheck(4);
     });
 
     updateZoomButtons();
     updateMetrics();
   })();
 </script>
+
 
 
