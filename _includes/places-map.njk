@@ -232,11 +232,18 @@
       }
     });
 
+
+
     map.on("error", (e) => {
       diag.tileErr += 1;
-      diag.lastErr = e?.error?.message || e?.type || "map error";
+      const c = e?.tile?.tileID?.canonical;
+      const coord = c ? ` [${c.z}/${c.x}/${c.y}]` : "";
+      const msg = e?.error?.message || e?.type || "map error";
+      diag.lastErr = `${msg}${coord}`;
       renderMetrics();
     });
+
+
 
     map.on("load", () => {
       map.resize();
