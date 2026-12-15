@@ -20,7 +20,7 @@
     const TILE_URL = "/tiles/{z}/{x}/{y}.png";
     const TILE_SIZE = 512;
     const MIN_ZOOM = 1;
-    const MAX_ZOOM = 5;
+    const MAX_ZOOM = 6;
     const INITIAL_ZOOM = 2;
     const GLYPHS_URL = "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf";
 
@@ -190,8 +190,8 @@
         type: "geojson",
         data: geojson,
         cluster: true,
-        clusterMaxZoom: MAX_ZOOM,
-        clusterRadius: 120
+        clusterMaxZoom: 4,
+        clusterRadius: 28
       });
 
       map.addLayer({
@@ -300,4 +300,5 @@
     updateMetrics();
   })();
 </script>
+
 
