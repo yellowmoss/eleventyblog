@@ -124,29 +124,18 @@
 
     let activePopup = null;
     let activeSingleMarkerCoords = null;
+    let popupWatchRaf = null;
 
     const clearActivePopup = () => {
+      if (popupWatchRaf !== null) {
+        cancelAnimationFrame(popupWatchRaf);
+        popupWatchRaf = null;
+      }
       if (activePopup) {
         const p = activePopup;
         activePopup = null;
         activeSingleMarkerCoords = null;
         p.remove();
-      }
-    };
-
-    const setTrackedPopup = (popup, singleMarkerCoords = null) => {
-      if (activePopup && activePopup !== popup) {
-        activePopup.remove();
-      }
-      activePopup = popup;
-      activeSingleMarkerCoords = singleMarkerCoords;
-      if (popup) {
-        popup.on("close", () => {
-          if (activePopup === popup) {
-            activePopup = null;
-            activeSingleMarkerCoords = null;
-          }
-        });
       }
     };
 
@@ -182,6 +171,45 @@
 
       if (!stillSeparate || clusterHits.length > 0) {
         clearActivePopup();
+      }
+    };
+
+    const schedulePopupClusterCheck = (framesLeft = 6) => {
+      closeSinglePopupIfClustered();
+      if (!activePopup || !activeSingleMarkerCoords || framesLeft <= 0) {
+        popupWatchRaf = null;
+        return;
+      }
+      if (popupWatchRaf !== null) {
+        cancelAnimationFrame(popupWatchRaf);
+      }
+      popupWatchRaf = requestAnimationFrame(() => {
+        popupWatchRaf = null;
+        schedulePopupClusterCheck(framesLeft - 1);
+      });
+    };
+
+    const setTrackedPopup = (popup, singleMarkerCoords = null) => {
+      if (activePopup && activePopup !== popup) {
+        activePopup.remove();
+      }
+      if (popupWatchRaf !== null) {
+        cancelAnimationFrame(popupWatchRaf);
+        popupWatchRaf = null;
+      }
+      activePopup = popup;
+      activeSingleMarkerCoords = singleMarkerCoords;
+      if (popup) {
+        popup.on("close", () => {
+          if (activePopup === popup) {
+            activePopup = null;
+            activeSingleMarkerCoords = null;
+            if (popupWatchRaf !== null) {
+              cancelAnimationFrame(popupWatchRaf);
+              popupWatchRaf = null;
+            }
+          }
+        });
       }
     };
 
@@ -224,7 +252,7 @@
       map.setZoom(next);
       updateZoomButtons();
       updateMetrics();
-      closeSinglePopupIfClustered();
+      schedulePopupClusterCheck(8);
     };
 
     zoomInBtn?.addEventListener("click", (e) => {
@@ -420,13 +448,9 @@
       });
 
       map.on("sourcedata", (e) => {
-        if (e?.sourceId === "places" && e?.isSourceLoaded) {
-          closeSinglePopupIfClustered();
+        if (e?.sourceId === "places") {
+          schedulePopupClusterCheck(6);
         }
-      });
-
-      map.on("idle", () => {
-        closeSinglePopupIfClustered();
       });
 
       updateZoomButtons();
@@ -434,17 +458,17 @@
     });
 
     map.on("zoom", () => {
-      closeSinglePopupIfClustered();
+      schedulePopupClusterCheck(6);
     });
 
     map.on("zoomend", () => {
       updateZoomButtons();
       updateMetrics();
-      closeSinglePopupIfClustered();
+      schedulePopupClusterCheck(6);
     });
 
-    map.on("moveend", () => {
-      closeSinglePopupIfClustered();
+    map.on("move", () => {
+      schedulePopupClusterCheck(4);
     });
 
     updateZoomButtons();
