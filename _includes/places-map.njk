@@ -25,7 +25,13 @@
     const MIN_ZOOM = 1;
     const MAX_ZOOM = 5;
     const INITIAL_ZOOM = 2;
-    const CLUSTER_RADIUS = 50;
+    
+    //const CLUSTER_RADIUS = 50;
+    //const CLUSTER_MAX_ZOOM = 4;
+    const MARKER_RADIUS = 7;
+    const MARKER_STROKE = 2;
+    // Diameter is (7 + 2) * 2 = 18px; ~20px merges only touching/overlapping dots
+    const CLUSTER_RADIUS = (MARKER_RADIUS + MARKER_STROKE) * 2 + 2;
     const CLUSTER_MAX_ZOOM = 4;
 
     const mapEl = document.getElementById("places-map");
@@ -331,17 +337,24 @@
         }
       });
 
+
+
+
+
+
       map.addLayer({
         id: "places-unclustered",
         type: "circle",
         source: "places",
         filter: ["!", ["has", "point_count"]],
+
         paint: {
-          "circle-radius": 7,
+          "circle-radius": MARKER_RADIUS,
           "circle-color": "#E5853B",
-          "circle-stroke-width": 2,
+          "circle-stroke-width": MARKER_STROKE,
           "circle-stroke-color": "#ffffff"
         }
+
       });
 
       for (const layerId of ["places-clusters", "places-unclustered"]) {
