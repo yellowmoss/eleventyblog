@@ -28,7 +28,7 @@
     
     //const CLUSTER_RADIUS = 50;
     //const CLUSTER_MAX_ZOOM = 4;
-    const MARKER_RADIUS = 7;
+    const MARKER_RADIUS = 9;
     const MARKER_STROKE = 2;
     // Diameter is (7 + 2) * 2 = 18px; ~20px merges only touching/overlapping dots
     const CLUSTER_RADIUS = (MARKER_RADIUS + MARKER_STROKE) * 2 + 2;
@@ -314,9 +314,9 @@
           "circle-radius": [
             "step",
             ["get", "point_count"],
-            13,
-            5, 17,
-            15, 22
+            11,
+            5, 15,
+            15, 20
           ],
           "circle-stroke-width": 2,
           "circle-stroke-color": "#ffffff"
