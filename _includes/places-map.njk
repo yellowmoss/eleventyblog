@@ -6,7 +6,7 @@
   </div>
 </div>
 
-<p id="places-map-metrics" style="font-size: 0.85rem; opacity: 0.8; margin-top: -1rem; margin-bottom: 1.5rem;"></p>
+<p id="places-map-metrics" style="font-size: 0.85rem; opacity: 0.85; margin-top: -1rem; margin-bottom: 1.5rem; font-family: monospace; word-break: break-word;"></p>
 
 <section class="places-lat-index" aria-labelledby="places-lat-heading">
   <h2 id="places-lat-heading">Places north to south</h2>
@@ -27,7 +27,43 @@
     const latListEl = document.getElementById("places-lat-links");
     const zoomInBtn = document.getElementById("places-zoom-in");
     const zoomOutBtn = document.getElementById("places-zoom-out");
-    if (!mapEl || typeof maplibregl === "undefined") return;
+    if (!mapEl) return;
+
+    const diag = {
+      placesCount: 0,
+      matchedCount: 0,
+      tileOk: 0,
+      tileErr: 0,
+      lastTile: "none",
+      lastAction: "init",
+      lastErr: "none"
+    };
+
+    let map = null;
+
+    const renderMetrics = () => {
+      if (!metricsEl) return;
+      if (!map) {
+        metricsEl.textContent =
+          `map=null | places=${diag.placesCount} matched=${diag.matchedCount} | action=${diag.lastAction} | err=${diag.lastErr}`;
+        return;
+      }
+      const z = map.getZoom();
+      const minZ = map.getMinZoom();
+      const maxZ = map.getMaxZoom();
+      const loaded = map.isStyleLoaded();
+      const hasSrc = Boolean(map.getSource("world-raster"));
+      const hasLayer = Boolean(map.getLayer("world-raster-layer"));
+      metricsEl.textContent =
+        `z=${z.toFixed(3)} (min=${minZ}, max=${maxZ}) | styleLoaded=${loaded} src=${hasSrc} layer=${hasLayer}` +
+        ` | markers=${diag.matchedCount}/${diag.placesCount} | tiles ok=${diag.tileOk} err=${diag.tileErr} last=${diag.lastTile}` +
+        ` | action=${diag.lastAction} | err=${diag.lastErr}`;
+    };
+
+    window.addEventListener("error", (ev) => {
+      diag.lastErr = ev?.message || "window error";
+      renderMetrics();
+    });
 
     const escapeHtml = (str) =>
       String(str ?? "")
@@ -45,12 +81,15 @@
 
     const markers = [];
     const latEntries = [];
+    const groupEntries = Object.entries(groupedPages || {});
+    diag.placesCount = groupEntries.length;
 
-    for (const [rawId, pages] of Object.entries(groupedPages || {})) {
+    for (const [rawId, pages] of groupEntries) {
       const key = String(rawId || "").trim().toLowerCase();
       const meta = placesIndex[key.toUpperCase()] || byLower.get(key);
       if (!meta || typeof meta.lat !== "number" || typeof meta.lon !== "number") continue;
 
+      diag.matchedCount += 1;
       const name = meta?.names?.en || meta?.name || key.toUpperCase();
       markers.push({ id: key.toUpperCase(), name, lat: meta.lat, lon: meta.lon, pages: pages || [] });
 
@@ -71,42 +110,53 @@
     }
 
     if (!markers.length) {
-      if (metricsEl) metricsEl.textContent = "No matching place coordinates.";
+      diag.lastErr = "no matching place coordinates";
+      renderMetrics();
+      return;
+    }
+
+    if (typeof maplibregl === "undefined") {
+      diag.lastErr = "maplibregl undefined";
+      renderMetrics();
       return;
     }
 
     const avgLat = markers.reduce((s, m) => s + m.lat, 0) / markers.length;
     const avgLon = markers.reduce((s, m) => s + m.lon, 0) / markers.length;
 
-    let tileErrors = 0;
-
-    const map = new maplibregl.Map({
-      container: mapEl,
-      center: [avgLon, avgLat],
-      zoom: INITIAL_ZOOM,
-      minZoom: MIN_ZOOM,
-      maxZoom: MAX_ZOOM,
-      renderWorldCopies: false,
-      style: {
-        version: 8,
-        sources: {
-          "world-raster": {
-            type: "raster",
-            tiles: [TILE_URL],
-            tileSize: 256,
-            minzoom: MIN_ZOOM,
-            maxzoom: MAX_ZOOM
-          }
-        },
-        layers: [
-          {
-            id: "world-raster-layer",
-            type: "raster",
-            source: "world-raster"
-          }
-        ]
-      }
-    });
+    try {
+      map = new maplibregl.Map({
+        container: mapEl,
+        center: [avgLon, avgLat],
+        zoom: INITIAL_ZOOM,
+        minZoom: MIN_ZOOM,
+        maxZoom: MAX_ZOOM,
+        renderWorldCopies: false,
+        style: {
+          version: 8,
+          sources: {
+            "world-raster": {
+              type: "raster",
+              tiles: [TILE_URL],
+              tileSize: 256,
+              minzoom: MIN_ZOOM,
+              maxzoom: MAX_ZOOM
+            }
+          },
+          layers: [
+            {
+              id: "world-raster-layer",
+              type: "raster",
+              source: "world-raster"
+            }
+          ]
+        }
+      });
+    } catch (err) {
+      diag.lastErr = err?.message || String(err);
+      renderMetrics();
+      return;
+    }
 
     const geojson = {
       type: "FeatureCollection",
@@ -120,6 +170,7 @@
     const clampInt = (z) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(z)));
 
     const updateZoomButtons = () => {
+      if (!map) return;
       const z = clampInt(map.getZoom());
       if (zoomInBtn) {
         const atMax = z >= MAX_ZOOM;
@@ -135,52 +186,61 @@
       }
     };
 
-    const updateMetrics = () => {
-      if (metricsEl) {
-        metricsEl.textContent =
-          `Zoom: ${map.getZoom().toFixed(2)} (max: ${map.getMaxZoom()}) | Places: ${markers.length}` +
-          (tileErrors ? ` | Tile errors: ${tileErrors}` : "");
-      }
-    };
-
-    const stepZoom = (delta) => {
-      const currentInt = clampInt(map.getZoom());
-      const next = clampInt(currentInt + delta);
+    const stepZoom = (delta, sourceLabel) => {
+      if (!map) return;
+      const before = map.getZoom();
+      const next = clampInt(Math.round(before) + delta);
       map.stop();
       map.setZoom(next);
+      diag.lastAction = `${sourceLabel}(${before.toFixed(2)}->${next}, now=${map.getZoom().toFixed(2)})`;
       updateZoomButtons();
-      updateMetrics();
+      renderMetrics();
     };
 
     zoomInBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
-      stepZoom(1);
+      stepZoom(1, "btn+");
     });
 
     zoomOutBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
-      stepZoom(-1);
+      stepZoom(-1, "btn-");
     });
 
     mapEl.addEventListener("keydown", (e) => {
       if (e.key === "+" || e.key === "=" || e.key === "ArrowUp") {
         e.preventDefault();
-        stepZoom(1);
+        stepZoom(1, `key:${e.key}`);
       } else if (e.key === "-" || e.key === "_" || e.key === "ArrowDown") {
         e.preventDefault();
-        stepZoom(-1);
+        stepZoom(-1, `key:${e.key}`);
+      }
+    });
+
+    map.on("dataloading", (e) => {
+      if (e?.tile?.tileID?.canonical) {
+        const c = e.tile.tileID.canonical;
+        diag.lastTile = `z=${c.z} x=${c.x} y=${c.y}`;
+        renderMetrics();
+      }
+    });
+
+    map.on("data", (e) => {
+      if (e?.dataType === "source" && e?.sourceId === "world-raster" && e?.isSourceLoaded) {
+        diag.tileOk += 1;
+        renderMetrics();
       }
     });
 
     map.on("error", (e) => {
-      if (e?.sourceId === "world-raster" || e?.error?.status) {
-        tileErrors += 1;
-        updateMetrics();
-      }
+      diag.tileErr += 1;
+      diag.lastErr = e?.error?.message || e?.type || "map error";
+      renderMetrics();
     });
 
     map.on("load", () => {
       map.resize();
+      diag.lastAction = "load";
       map.addSource("places", { type: "geojson", data: geojson });
       map.addLayer({
         id: "places-dots",
@@ -222,13 +282,23 @@
       });
 
       updateZoomButtons();
-      updateMetrics();
+      renderMetrics();
+    });
+
+    map.on("zoom", () => {
+      renderMetrics();
     });
 
     map.on("zoomend", () => {
+      diag.lastAction = `zoomend(${map.getZoom().toFixed(2)})`;
       updateZoomButtons();
-      updateMetrics();
+      renderMetrics();
     });
+
+    updateZoomButtons();
+    renderMetrics();
   })();
 </script>
+
+
 
