@@ -18,9 +18,9 @@
 <script>
   (() => {
     const TILE_URL = "/tiles/{z}/{x}/{y}.png";
-    const TILE_SIZE = 256;
+    const TILE_SIZE = 512;
     const MIN_ZOOM = 1;
-    const MAX_ZOOM = 6;
+    const MAX_ZOOM = 5;
     const INITIAL_ZOOM = 2;
 
     const mapEl = document.getElementById("places-map");
@@ -104,7 +104,11 @@
           {
             id: "world-raster-layer",
             type: "raster",
-            source: "world-raster"
+            source: "world-raster",
+            paint: {
+              "raster-resampling": "nearest",
+              "raster-fade-duration": 0
+            }
           }
         ]
       }
@@ -127,7 +131,7 @@
       const canvasRatio =
         canvas && rect && rect.width > 0 ? Number((canvas.width / rect.width).toFixed(3)) : null;
 
-      let mlInternalScale = null;
+      let mlInternalScale = winDpr;
       let mlDerivation = "fallback:window.devicePixelRatio";
       if (typeof map.getPixelRatio === "function") {
         mlInternalScale = map.getPixelRatio();
@@ -141,13 +145,12 @@
       } else if (canvasRatio !== null) {
         mlInternalScale = canvasRatio;
         mlDerivation = "canvas.width/canvas.getBoundingClientRect().width";
-      } else {
-        mlInternalScale = winDpr;
       }
 
       const tileOverzoomScale = Number((2 ** (zNow - effectiveTileZ)).toFixed(3));
       const worldCssWidth = TILE_SIZE * (2 ** zNow);
       const worldPhysicalWidth = Math.round(worldCssWidth * mlInternalScale);
+      const resampling = map.getPaintProperty("world-raster-layer", "raster-resampling") || "linear";
 
       return {
         zNow,
@@ -161,7 +164,8 @@
         mlDerivation,
         tileOverzoomScale,
         worldCssWidth: Math.round(worldCssWidth),
-        worldPhysicalWidth
+        worldPhysicalWidth,
+        resampling
       };
     };
 
@@ -170,11 +174,11 @@
       const info = inspectScaleAndTiles();
       const dirLine =
         info.reqDir === info.effDir
-          ? `dir=${info.reqDir} (z=${info.reqZ})`
+          ? `dir=${info.reqDir} (z=${info.reqZ}, tileSize=${TILE_SIZE})`
           : `reqDir=${info.reqDir} (z=${info.reqZ}) -> effDir=${info.effDir} (z=${info.effectiveTileZ})`;
 
       metricsEl.textContent =
-        `zoom=${info.zNow.toFixed(2)} (req=${info.reqZ}, mapMax=${map.getMaxZoom()}) | ${dirLine}\n` +
+        `zoom=${info.zNow.toFixed(2)} (req=${info.reqZ}, mapMax=${map.getMaxZoom()}) | ${dirLine} | resample=${info.resampling}\n` +
         `scale=${info.mlInternalScale}x [derived via ${info.mlDerivation}; window.devicePixelRatio=${info.winDpr}` +
         (info.canvasRatio !== null ? `, canvas/css=${info.canvasRatio}` : "") +
         `] | overzoom=${info.tileOverzoomScale}x | worldPx=${info.worldCssWidth}css / ${info.worldPhysicalWidth}phys\n` +
