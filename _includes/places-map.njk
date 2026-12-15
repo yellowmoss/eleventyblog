@@ -125,8 +125,17 @@
     let activePopup = null;
     let activeSingleMarkerCoords = null;
 
-    const setTrackedPopup = (popup, singleMarkerCoords = null) => {
+    const clearActivePopup = () => {
       if (activePopup) {
+        const p = activePopup;
+        activePopup = null;
+        activeSingleMarkerCoords = null;
+        p.remove();
+      }
+    };
+
+    const setTrackedPopup = (popup, singleMarkerCoords = null) => {
+      if (activePopup && activePopup !== popup) {
         activePopup.remove();
       }
       activePopup = popup;
@@ -144,15 +153,15 @@
     const closeSinglePopupIfClustered = () => {
       if (!activePopup || !activeSingleMarkerCoords || !map.getLayer("places-dots")) return;
       const projected = map.project(activeSingleMarkerCoords);
-      const pad = 12;
-      const hits = map.queryRenderedFeatures(
+      const pad = 28;
+      const dotHits = map.queryRenderedFeatures(
         [
           [projected.x - pad, projected.y - pad],
           [projected.x + pad, projected.y + pad]
         ],
         { layers: ["places-dots"] }
       );
-      const stillSeparate = hits.some((f) => {
+      const stillSeparate = dotHits.some((f) => {
         const c = f.geometry?.coordinates;
         if (!Array.isArray(c) || c.length < 2) return false;
         return (
@@ -160,10 +169,19 @@
           Math.abs(c[1] - activeSingleMarkerCoords[1]) < 1e-6
         );
       });
-      if (!stillSeparate) {
-        activePopup.remove();
-        activePopup = null;
-        activeSingleMarkerCoords = null;
+
+      const clusterHits = map.getLayer("clusters")
+        ? map.queryRenderedFeatures(
+            [
+              [projected.x - pad, projected.y - pad],
+              [projected.x + pad, projected.y + pad]
+            ],
+            { layers: ["clusters"] }
+          )
+        : [];
+
+      if (!stillSeparate || clusterHits.length > 0) {
+        clearActivePopup();
       }
     };
 
@@ -358,7 +376,7 @@
         const zoomBtn = popupEl?.querySelector(".places-cluster-zoom-btn");
         zoomBtn?.addEventListener("click", (btnEvt) => {
           btnEvt.stopPropagation();
-          popup.remove();
+          clearActivePopup();
           if (src && typeof src.getClusterExpansionZoom === "function" && !Number.isNaN(clusterId)) {
             src.getClusterExpansionZoom(clusterId, (err, zoom) => {
               if (err) {
@@ -401,10 +419,14 @@
         setTrackedPopup(popup, coords);
       });
 
-      map.on("data", (e) => {
-        if (e?.dataType === "source" && e?.sourceId === "places") {
+      map.on("sourcedata", (e) => {
+        if (e?.sourceId === "places" && e?.isSourceLoaded) {
           closeSinglePopupIfClustered();
         }
+      });
+
+      map.on("idle", () => {
+        closeSinglePopupIfClustered();
       });
 
       updateZoomButtons();
@@ -418,6 +440,10 @@
     map.on("zoomend", () => {
       updateZoomButtons();
       updateMetrics();
+      closeSinglePopupIfClustered();
+    });
+
+    map.on("moveend", () => {
       closeSinglePopupIfClustered();
     });
 
