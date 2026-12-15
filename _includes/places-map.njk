@@ -114,9 +114,7 @@
 
     const stepZoom = (delta) => {
       const next = clampInt(Math.round(map.getZoom()) + delta);
-      if (Math.abs(map.getZoom() - next) > 1e-4) {
-        map.jumpTo({ zoom: next });
-      }
+      map.jumpTo({ zoom: next });
       updateZoomButtons();
       updateMetrics();
     };
@@ -212,14 +210,8 @@
     });
 
     map.on("zoomend", () => {
-      const nearest = clampInt(map.getZoom());
-      if (Math.abs(map.getZoom() - nearest) > 0.01) {
-        map.jumpTo({ zoom: nearest });
-      }
       updateZoomButtons();
       updateMetrics();
     });
   })();
 </script>
-
-
