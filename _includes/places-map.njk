@@ -113,8 +113,12 @@
       }
     };
 
-    zoomInBtn?.addEventListener("click", () => map.zoomIn({ duration: 150 }));
-    zoomOutBtn?.addEventListener("click", () => map.zoomOut({ duration: 150 }));
+    zoomInBtn?.addEventListener("click", () => {
+      map.zoomTo(Math.min(MAX_ZOOM, map.getZoom() + 0.5), { duration: 150 });
+    });
+    zoomOutBtn?.addEventListener("click", () => {
+      map.zoomTo(Math.max(MIN_ZOOM, map.getZoom() - 0.5), { duration: 150 });
+    });
 
     map.on("load", () => {
       map.resize();
@@ -157,3 +161,5 @@
     map.on("moveend", updateMetrics);
   })();
 </script>
+
+
