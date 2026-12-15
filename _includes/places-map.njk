@@ -71,6 +71,9 @@
     const avgLat = markers.reduce((s, m) => s + m.lat, 0) / markers.length;
     const avgLon = markers.reduce((s, m) => s + m.lon, 0) / markers.length;
 
+    let tileErrors = 0;
+    let snapping = false;
+
     const map = new maplibregl.Map({
       container: mapEl,
       center: [avgLon, avgLat],
@@ -112,9 +115,8 @@
 
     const setIntegerZoom = (targetZoom) => {
       const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(targetZoom)));
-      if (clamped === Math.round(map.getZoom()) && Math.abs(map.getZoom() - clamped) < 1e-4) {
-        return;
-      }
+      if (Math.abs(map.getZoom() - clamped) < 1e-4) return;
+      snapping = true;
       map.zoomTo(clamped, { duration: 150 });
     };
 
@@ -136,7 +138,9 @@
 
     const updateMetrics = () => {
       if (metricsEl) {
-        metricsEl.textContent = `Zoom: ${getIntegerZoom()} (${MIN_ZOOM}-${MAX_ZOOM}) | Places: ${markers.length}`;
+        metricsEl.textContent =
+          `Zoom: ${getIntegerZoom()} (${MIN_ZOOM}-${MAX_ZOOM}) | Places: ${markers.length}` +
+          (tileErrors ? ` | Tile errors: ${tileErrors}` : "");
       }
     };
 
@@ -157,6 +161,13 @@
       } else if (e.key === "-" || e.key === "_" || e.key === "ArrowDown") {
         e.preventDefault();
         setIntegerZoom(getIntegerZoom() - 1);
+      }
+    });
+
+    map.on("error", (e) => {
+      if (e?.sourceId === "world-raster" || e?.error?.status) {
+        tileErrors += 1;
+        updateMetrics();
       }
     });
 
@@ -200,8 +211,20 @@
     });
 
     map.on("zoomend", () => {
+      if (snapping) {
+        snapping = false;
+      } else {
+        const nearest = getIntegerZoom();
+        if (Math.abs(map.getZoom() - nearest) > 1e-4) {
+          snapping = true;
+          map.zoomTo(nearest, { duration: 100 });
+          return;
+        }
+      }
       updateZoomButtons();
       updateMetrics();
     });
   })();
 </script>
+
+
