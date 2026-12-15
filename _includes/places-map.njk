@@ -22,8 +22,12 @@
     const MIN_ZOOM = 1;
     const MAX_ZOOM = 5;
     const INITIAL_ZOOM = 2;
-    const CLUSTER_MAX_ZOOM = 4;
-    const CLUSTER_RADIUS = 28;
+
+    // Single dot radius is 7px (14px diameter); 16px clusters only when markers crowd/overlap.
+    const DOT_RADIUS = 7;
+    const CLUSTER_RADIUS = 16;
+    const CLUSTER_MIN_POINTS = 2;
+    const CLUSTER_MAX_ZOOM = MAX_ZOOM;
 
     const mapEl = document.getElementById("places-map");
     const metricsEl = document.getElementById("places-map-metrics");
@@ -122,12 +126,13 @@
       map.touchZoomRotate.disableRotation();
     }
 
-    // Tracks active popup and what it is anchored to:
+    // popupTarget holds either:
     // - { kind: "single", coords: [lon, lat] }
     // - { kind: "cluster", key: string, coords: [lon, lat], pointCount: number }
     let activePopup = null;
     let popupTarget = null;
-    const renderedClusterMarkers = new Map(); // key -> { marker, coords, pointCount }
+    let watchRafId = null;
+    const renderedClusterMarkers = new Map(); // key -> { key, marker, coords, clusterId, pointCount }
 
     const clearActivePopup = () => {
       if (activePopup) {
@@ -154,14 +159,14 @@
       }
     };
 
-    const getClusterStyle = (count) => {
-      if (count >= 25) return { bg: "#dc2626", size: 42, fontSize: 13 };
-      if (count >= 10) return { bg: "#d97706", size: 36, fontSize: 13 };
-      return { bg: "#2563eb", size: 30, fontSize: 12 };
+    const getClusterBadgeStyle = (count) => {
+      if (count >= 25) return { bg: "#dc2626", size: 38, fontSize: 13 };
+      if (count >= 10) return { bg: "#d97706", size: 34, fontSize: 12 };
+      return { bg: "#2563eb", size: 28, fontSize: 12 };
     };
 
     const buildClusterElement = (count, label) => {
-      const style = getClusterStyle(count);
+      const style = getClusterBadgeStyle(count);
       const el = document.createElement("button");
       el.type = "button";
       el.setAttribute("aria-label", `${count} places in cluster`);
@@ -221,16 +226,44 @@
         }
       });
 
-    const syncClusterMarkersAndPopups = () => {
+    const isSingleMarkerStillSeparate = (coords) => {
+      if (!map.getLayer("places-dots")) return false;
+      const projected = map.project(coords);
+      const pad = DOT_RADIUS + 4;
+      const dotHits = map.queryRenderedFeatures(
+        [
+          [projected.x - pad, projected.y - pad],
+          [projected.x + pad, projected.y + pad]
+        ],
+        { layers: ["places-dots"] }
+      );
+      const exactDotPresent = dotHits.some((f) => {
+        const c = f.geometry?.coordinates;
+        if (!Array.isArray(c) || c.length < 2) return false;
+        return Math.abs(c[0] - coords[0]) < 1e-6 && Math.abs(c[1] - coords[1]) < 1e-6;
+      });
+      if (!exactDotPresent) return false;
+
+      // If any rendered cluster overlaps this dot's screen position, it has transitioned into a cluster.
+      const overlapsCluster = Array.from(renderedClusterMarkers.values()).some((item) => {
+        const p = map.project(item.coords);
+        const badgeRadius = (getClusterBadgeStyle(item.pointCount).size || 28) / 2;
+        return Math.hypot(p.x - projected.x, p.y - projected.y) < DOT_RADIUS + badgeRadius;
+      });
+      return !overlapsCluster;
+    };
+
+    const syncMarkersAndPopups = () => {
       const src = map.getSource("places");
-      const canShowClusters =
+      const canQueryClusters =
         Boolean(src) &&
         map.getZoom() <= CLUSTER_MAX_ZOOM &&
         typeof map.querySourceFeatures === "function";
 
-      const nextKeys = new Set();
+      const nextClusterKeys = new Set();
+      let activeClusterEntry = null;
 
-      if (canShowClusters) {
+      if (canQueryClusters) {
         const rawClusters = map.querySourceFeatures("places", {
           filter: ["has", "point_count"]
         });
@@ -245,21 +278,22 @@
           const label = f.properties?.point_count_abbreviated ?? String(pointCount);
           const key = `${lon.toFixed(5)},${lat.toFixed(5)}:${pointCount}`;
 
-          nextKeys.add(key);
+          nextClusterKeys.add(key);
 
-          const existing = renderedClusterMarkers.get(key);
-          if (existing) {
-            existing.marker.setLngLat([lon, lat]);
-            existing.marker.getElement().textContent = String(label);
-            existing.clusterId = clusterId;
-            existing.pointCount = pointCount;
+          let entry = renderedClusterMarkers.get(key);
+          if (entry) {
+            entry.marker.setLngLat([lon, lat]);
+            entry.coords = [lon, lat];
+            entry.clusterId = clusterId;
+            entry.pointCount = pointCount;
+            entry.marker.getElement().textContent = String(label);
           } else {
             const el = buildClusterElement(pointCount, label);
             const marker = new maplibregl.Marker({ element: el })
               .setLngLat([lon, lat])
               .addTo(map);
 
-            const entry = {
+            entry = {
               key,
               marker,
               coords: [lon, lat],
@@ -330,12 +364,16 @@
               });
             });
           }
+
+          if (popupTarget?.kind === "cluster" && popupTarget.key === key) {
+            activeClusterEntry = entry;
+          }
         }
       }
 
-      // Remove cluster markers that no longer exist (both circle and count disappear together)
+      // Remove any cluster markers that no longer exist (individualized, sub-clustered, or hybrid changed)
       for (const [key, item] of renderedClusterMarkers.entries()) {
-        if (!nextKeys.has(key)) {
+        if (!nextClusterKeys.has(key)) {
           item.marker.remove();
           renderedClusterMarkers.delete(key);
           if (popupTarget?.kind === "cluster" && popupTarget.key === key) {
@@ -344,35 +382,30 @@
         }
       }
 
-      // If an open single-marker popup's dot is now clustered or no longer separate, close it
-      if (popupTarget?.kind === "single" && map.getLayer("places-dots")) {
-        const projected = map.project(popupTarget.coords);
-        const pad = 28;
-        const dotHits = map.queryRenderedFeatures(
-          [
-            [projected.x - pad, projected.y - pad],
-            [projected.x + pad, projected.y + pad]
-          ],
-          { layers: ["places-dots"] }
-        );
-        const stillSeparate = dotHits.some((f) => {
-          const c = f.geometry?.coordinates;
-          if (!Array.isArray(c) || c.length < 2) return false;
-          return (
-            Math.abs(c[0] - popupTarget.coords[0]) < 1e-6 &&
-            Math.abs(c[1] - popupTarget.coords[1]) < 1e-6
-          );
-        });
-
-        const nearCluster = Array.from(renderedClusterMarkers.values()).some((item) => {
-          const p = map.project(item.coords);
-          return Math.hypot(p.x - projected.x, p.y - projected.y) <= CLUSTER_RADIUS + 8;
-        });
-
-        if (!stillSeparate || nearCluster) {
+      if (popupTarget?.kind === "cluster") {
+        if (!activeClusterEntry || activeClusterEntry.pointCount !== popupTarget.pointCount) {
+          clearActivePopup();
+        } else {
+          activePopup?.setLngLat(activeClusterEntry.marker.getLngLat().toArray());
+        }
+      } else if (popupTarget?.kind === "single") {
+        if (!isSingleMarkerStillSeparate(popupTarget.coords)) {
           clearActivePopup();
         }
       }
+    };
+
+    const runSyncBurst = (remainingFrames = 8) => {
+      syncMarkersAndPopups();
+      if (watchRafId !== null) {
+        cancelAnimationFrame(watchRafId);
+        watchRafId = null;
+      }
+      if (remainingFrames <= 0) return;
+      watchRafId = requestAnimationFrame(() => {
+        watchRafId = null;
+        runSyncBurst(remainingFrames - 1);
+      });
     };
 
     const geojson = {
@@ -414,7 +447,7 @@
       map.setZoom(next);
       updateZoomButtons();
       updateMetrics();
-      syncClusterMarkersAndPopups();
+      runSyncBurst(10);
     };
 
     zoomInBtn?.addEventListener("click", (e) => {
@@ -445,7 +478,8 @@
         data: geojson,
         cluster: true,
         clusterMaxZoom: CLUSTER_MAX_ZOOM,
-        clusterRadius: CLUSTER_RADIUS
+        clusterRadius: CLUSTER_RADIUS,
+        clusterMinPoints: CLUSTER_MIN_POINTS
       });
 
       map.addLayer({
@@ -454,7 +488,7 @@
         source: "places",
         filter: ["!", ["has", "point_count"]],
         paint: {
-          "circle-radius": 7,
+          "circle-radius": DOT_RADIUS,
           "circle-color": "#E5853B",
           "circle-stroke-width": 2,
           "circle-stroke-color": "#ffffff"
@@ -487,31 +521,34 @@
 
       map.on("sourcedata", (e) => {
         if (e?.sourceId === "places") {
-          syncClusterMarkersAndPopups();
+          runSyncBurst(8);
         }
       });
 
       updateZoomButtons();
       updateMetrics();
-      syncClusterMarkersAndPopups();
+      runSyncBurst(8);
+    });
+
+    map.on("zoomstart", () => {
+      runSyncBurst(8);
     });
 
     map.on("zoom", () => {
-      syncClusterMarkersAndPopups();
+      runSyncBurst(8);
     });
 
     map.on("zoomend", () => {
       updateZoomButtons();
       updateMetrics();
-      syncClusterMarkersAndPopups();
+      runSyncBurst(8);
     });
 
     map.on("move", () => {
-      syncClusterMarkersAndPopups();
+      runSyncBurst(6);
     });
 
     updateZoomButtons();
     updateMetrics();
   })();
 </script>
-
