@@ -6,7 +6,7 @@
   </div>
 </div>
 
-<p id="places-map-metrics" style="font-size: 0.85rem; opacity: 0.85; margin-top: -1rem; margin-bottom: 1.5rem; font-family: monospace; word-break: break-word;"></p>
+<div id="places-map-metrics" style="font-size: 0.8rem; opacity: 0.9; margin-top: -1rem; margin-bottom: 1.5rem; font-family: monospace; white-space: pre-wrap; word-break: break-word; background: rgba(15, 23, 42, 0.05); padding: 0.6rem 0.75rem; border-radius: 6px;"></div>
 
 <section class="places-lat-index" aria-labelledby="places-lat-heading">
   <h2 id="places-lat-heading">Places north to south</h2>
@@ -19,8 +19,8 @@
   (() => {
     const TILE_URL = "/tiles/{z}/{x}/{y}.png";
     const MIN_ZOOM = 1;
-    const MAX_ZOOM = 7;
-    const INITIAL_ZOOM = 6;
+    const MAX_ZOOM = 6;
+    const INITIAL_ZOOM = 2;
 
     const mapEl = document.getElementById("places-map");
     const metricsEl = document.getElementById("places-map-metrics");
@@ -29,6 +29,9 @@
     const zoomOutBtn = document.getElementById("places-zoom-out");
     if (!mapEl) return;
 
+    const recentRequestedTiles = [];
+    const probedUrls = new Set();
+
     const diag = {
       placesCount: 0,
       matchedCount: 0,
@@ -36,7 +39,8 @@
       tileErr: 0,
       lastTile: "none",
       lastAction: "init",
-      lastErr: "none"
+      lastErr: "none",
+      probeReport: "none"
     };
 
     let map = null;
@@ -45,7 +49,8 @@
       if (!metricsEl) return;
       if (!map) {
         metricsEl.textContent =
-          `map=null | places=${diag.placesCount} matched=${diag.matchedCount} | action=${diag.lastAction} | err=${diag.lastErr}`;
+          `map=null | places=${diag.placesCount} matched=${diag.matchedCount} | action=${diag.lastAction} | err=${diag.lastErr}\n` +
+          `probe: ${diag.probeReport}`;
         return;
       }
       const z = map.getZoom();
@@ -55,13 +60,101 @@
       const hasSrc = Boolean(map.getSource("world-raster"));
       const hasLayer = Boolean(map.getLayer("world-raster-layer"));
       metricsEl.textContent =
-        `z=${z.toFixed(3)} (min=${minZ}, max=${maxZ}) | styleLoaded=${loaded} src=${hasSrc} layer=${hasLayer}` +
-        ` | markers=${diag.matchedCount}/${diag.placesCount} | tiles ok=${diag.tileOk} err=${diag.tileErr} last=${diag.lastTile}` +
-        ` | action=${diag.lastAction} | err=${diag.lastErr}`;
+        `z=${z.toFixed(3)} (min=${minZ}, max=${maxZ}) | styleLoaded=${loaded} src=${hasSrc} layer=${hasLayer}\n` +
+        `markers=${diag.matchedCount}/${diag.placesCount} | tiles ok=${diag.tileOk} err=${diag.tileErr} last=${diag.lastTile}\n` +
+        `action=${diag.lastAction} | err=${diag.lastErr}\n` +
+        `probe: ${diag.probeReport}`;
+    };
+
+    const toHex = (uint8, len = 16) =>
+      Array.from(uint8.slice(0, len))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join(" ");
+
+    const testHtmlImageDecode = (url) =>
+      new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve(`ok(${img.naturalWidth}x${img.naturalHeight})`);
+        img.onerror = (ev) => resolve(`fail(${ev?.type || "error"})`);
+        img.src = url;
+      });
+
+    const probeTileUrl = async (url) => {
+      if (!url || probedUrls.has(url)) return;
+      probedUrls.add(url);
+      const bustUrl = `${url}${url.includes("?") ? "&" : "?"}probe=${Date.now()}`;
+      try {
+        const res = await fetch(bustUrl, { cache: "no-store" });
+        const ct = res.headers.get("content-type") || "none";
+        const ce = res.headers.get("content-encoding") || "none";
+        const cfCache = res.headers.get("cf-cache-status") || "none";
+        const buf = await res.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        const hex16 = toHex(bytes, 16);
+        const isPngSig =
+          bytes.length >= 8 &&
+          bytes[0] === 0x89 &&
+          bytes[1] === 0x50 &&
+          bytes[2] === 0x4e &&
+          bytes[3] === 0x47 &&
+          bytes[4] === 0x0d &&
+          bytes[5] === 0x0a &&
+          bytes[6] === 0x1a &&
+          bytes[7] === 0x0a;
+
+        let bitmapStatus = "not-run";
+        try {
+          const blob = new Blob([buf], { type: ct !== "none" ? ct : "image/png" });
+          const bmp = await createImageBitmap(blob);
+          bitmapStatus = `ok(${bmp.width}x${bmp.height})`;
+          bmp.close();
+        } catch (bmpErr) {
+          bitmapStatus = `ERR:${bmpErr?.name || "Error"}:${bmpErr?.message || String(bmpErr)}`;
+        }
+
+        const imgStatus = await testHtmlImageDecode(bustUrl);
+        const textPreview = !isPngSig
+          ? new TextDecoder("utf-8", { fatal: false }).decode(bytes.slice(0, 80)).replace(/\s+/g, " ")
+          : "";
+
+        diag.probeReport =
+          `url=${url} status=${res.status} ct=${ct} ce=${ce} cf=${cfCache} bytes=${bytes.length} pngSig=${isPngSig}\n` +
+          `  hex16=[${hex16}] bitmap=${bitmapStatus} img=${imgStatus}` +
+          (textPreview ? `\n  preview="${textPreview}"` : "");
+        console.warn("[MapLibre Tile Probe]", diag.probeReport);
+      } catch (fetchErr) {
+        diag.probeReport = `url=${url} fetchERR=${fetchErr?.name || "Error"}:${fetchErr?.message || String(fetchErr)}`;
+        console.error("[MapLibre Tile Probe]", diag.probeReport);
+      }
+      renderMetrics();
+    };
+
+    const probeVisibleCenterZoom6 = () => {
+      if (!map || Math.round(map.getZoom()) !== 6) return;
+      const center = map.getCenter();
+      const n = 2 ** 6;
+      const latRad = (center.lat * Math.PI) / 180;
+      const x = Math.min(n - 1, Math.max(0, Math.floor(((center.lng + 180) / 360) * n)));
+      const y = Math.min(
+        n - 1,
+        Math.max(
+          0,
+          Math.floor(
+            ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n
+          )
+        )
+      );
+      const url = TILE_URL.replace("{z}", "6").replace("{x}", String(x)).replace("{y}", String(y));
+      probeTileUrl(url);
     };
 
     window.addEventListener("error", (ev) => {
-      diag.lastErr = ev?.message || "window error";
+      diag.lastErr = `window:${ev?.message || "error"} @${ev?.filename || ""}:${ev?.lineno || ""}`;
+      renderMetrics();
+    });
+
+    window.addEventListener("unhandledrejection", (ev) => {
+      diag.lastErr = `promise:${ev?.reason?.message || String(ev?.reason || "rejection")}`;
       renderMetrics();
     });
 
@@ -153,7 +246,7 @@
         }
       });
     } catch (err) {
-      diag.lastErr = err?.message || String(err);
+      diag.lastErr = `ctor:${err?.name || "Error"}:${err?.message || String(err)}`;
       renderMetrics();
       return;
     }
@@ -195,6 +288,9 @@
       diag.lastAction = `${sourceLabel}(${before.toFixed(2)}->${next}, now=${map.getZoom().toFixed(2)})`;
       updateZoomButtons();
       renderMetrics();
+      if (next === 6) {
+        setTimeout(probeVisibleCenterZoom6, 250);
+      }
     };
 
     zoomInBtn?.addEventListener("click", (e) => {
@@ -220,7 +316,10 @@
     map.on("dataloading", (e) => {
       if (e?.tile?.tileID?.canonical) {
         const c = e.tile.tileID.canonical;
+        const url = TILE_URL.replace("{z}", String(c.z)).replace("{x}", String(c.x)).replace("{y}", String(c.y));
         diag.lastTile = `z=${c.z} x=${c.x} y=${c.y}`;
+        recentRequestedTiles.push(url);
+        if (recentRequestedTiles.length > 20) recentRequestedTiles.shift();
         renderMetrics();
       }
     });
@@ -232,18 +331,30 @@
       }
     });
 
-
-
     map.on("error", (e) => {
       diag.tileErr += 1;
       const c = e?.tile?.tileID?.canonical;
-      const coord = c ? ` [${c.z}/${c.x}/${c.y}]` : "";
-      const msg = e?.error?.message || e?.type || "map error";
-      diag.lastErr = `${msg}${coord}`;
+      const coord = c ? `z=${c.z} x=${c.x} y=${c.y}` : diag.lastTile;
+      const errObj = e?.error || {};
+      const detail = [
+        errObj?.name,
+        errObj?.message,
+        errObj?.status ? `http=${errObj.status}` : "",
+        e?.sourceId ? `src=${e.sourceId}` : ""
+      ]
+        .filter(Boolean)
+        .join(" | ");
+      diag.lastErr = `${detail || e?.type || "map error"} (${coord})`;
+      console.error("[MapLibre error event]", e);
       renderMetrics();
+
+      const candidateUrl = c
+        ? TILE_URL.replace("{z}", String(c.z)).replace("{x}", String(c.x)).replace("{y}", String(c.y))
+        : recentRequestedTiles.slice().reverse().find((u) => u.includes("/tiles/6/")) || recentRequestedTiles[recentRequestedTiles.length - 1];
+      if (candidateUrl) {
+        probeTileUrl(candidateUrl);
+      }
     });
-
-
 
     map.on("load", () => {
       map.resize();
@@ -292,20 +403,16 @@
       renderMetrics();
     });
 
-    map.on("zoom", () => {
-      renderMetrics();
-    });
-
     map.on("zoomend", () => {
       diag.lastAction = `zoomend(${map.getZoom().toFixed(2)})`;
       updateZoomButtons();
       renderMetrics();
+      if (Math.round(map.getZoom()) === 6) {
+        setTimeout(probeVisibleCenterZoom6, 250);
+      }
     });
 
     updateZoomButtons();
     renderMetrics();
   })();
 </script>
-
-
-
