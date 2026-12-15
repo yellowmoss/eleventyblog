@@ -1,16 +1,12 @@
 <div id="places-map-wrap" style="position: relative; height: 460px; margin-bottom: 1.75rem; background: #1e293b; overflow: hidden; border-radius: 6px;">
   <div id="places-map" tabindex="0" role="region" aria-label="Interactive world places map" style="width: 100%; height: 100%; outline: none;"></div>
-  <div style="position: absolute; top: 0.65rem; left: 0.65rem; z-index: 10; display: flex; gap: 0.25rem; background: rgba(255, 255, 255, 0.94); padding: 0.25rem; border-radius: 6px; border: 1px solid rgba(17, 24, 39, 0.2);">
-    <button id="ab-variant-a" type="button" data-ab="A" style="padding: 0.25rem 0.55rem; border: none; border-radius: 4px; font-size: 0.78rem; font-weight: 700; cursor: pointer; background: #111827; color: #ffffff;">Glyph A</button>
-    <button id="ab-variant-b" type="button" data-ab="B" style="padding: 0.25rem 0.55rem; border: none; border-radius: 4px; font-size: 0.78rem; font-weight: 700; cursor: pointer; background: transparent; color: #111827;">Glyph B</button>
-  </div>
   <div style="position: absolute; top: 0.65rem; right: 0.65rem; z-index: 10; display: flex; flex-direction: column; gap: 0.35rem;">
     <button id="places-zoom-in" type="button" aria-label="Zoom in one level" style="width: 38px; height: 38px; border: 1px solid rgba(17, 24, 39, 0.25); border-radius: 6px; background: #ffffff; color: #111827; font-size: 1.25rem; font-weight: 700; line-height: 1; cursor: pointer; touch-action: manipulation;">+</button>
     <button id="places-zoom-out" type="button" aria-label="Zoom out one level" style="width: 38px; height: 38px; border: 1px solid rgba(17, 24, 39, 0.25); border-radius: 6px; background: #ffffff; color: #111827; font-size: 1.25rem; font-weight: 700; line-height: 1; cursor: pointer; touch-action: manipulation;">&minus;</button>
   </div>
 </div>
 
-<div id="places-map-metrics" style="font-size: 0.8rem; opacity: 0.92; margin-top: -1rem; margin-bottom: 1.5rem; font-family: monospace; white-space: pre-wrap; word-break: break-word; background: rgba(15, 23, 42, 0.05); padding: 0.65rem 0.75rem; border-radius: 6px;"></div>
+<p id="places-map-metrics" style="font-size: 0.85rem; opacity: 0.85; margin-top: -1rem; margin-bottom: 1.5rem;"></p>
 
 <section class="places-lat-index" aria-labelledby="places-lat-heading">
   <h2 id="places-lat-heading">Places north to south</h2>
@@ -28,32 +24,11 @@
     const INITIAL_ZOOM = 2;
     const GLYPHS_URL = "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf";
 
-    const AB_VARIANTS = {
-      A: {
-        label: "A:plain-count",
-        textField: "{point_count_abbreviated}",
-        textSize: 13,
-        textColor: "#ffffff",
-        textHaloColor: "#0f172a",
-        textHaloWidth: 1.5
-      },
-      B: {
-        label: "B:hash-prefix",
-        textField: ["concat", "#", ["get", "point_count_abbreviated"]],
-        textSize: 14,
-        textColor: "#fde68a",
-        textHaloColor: "#111827",
-        textHaloWidth: 2
-      }
-    };
-
     const mapEl = document.getElementById("places-map");
     const metricsEl = document.getElementById("places-map-metrics");
     const latListEl = document.getElementById("places-lat-links");
     const zoomInBtn = document.getElementById("places-zoom-in");
     const zoomOutBtn = document.getElementById("places-zoom-out");
-    const abBtnA = document.getElementById("ab-variant-a");
-    const abBtnB = document.getElementById("ab-variant-b");
     if (!mapEl || typeof maplibregl === "undefined") return;
 
     const escapeHtml = (str) =>
@@ -105,11 +80,6 @@
     const avgLat = markers.reduce((s, m) => s + m.lat, 0) / markers.length;
     const avgLon = markers.reduce((s, m) => s + m.lon, 0) / markers.length;
 
-    let activeVariant = "A";
-    let lastTileInfo = "none";
-    let lastError = "none";
-    let abEventLog = "none";
-
     const map = new maplibregl.Map({
       container: mapEl,
       center: [avgLon, avgLat],
@@ -152,114 +122,6 @@
       map.touchZoomRotate.disableRotation();
     }
 
-    const inspectScaleAndTiles = () => {
-      const zNow = map.getZoom();
-      const reqZ = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(zNow)));
-      const sourceObj = map.getSource("world-raster");
-      const srcMaxZoom = typeof sourceObj?.maxzoom === "number" ? sourceObj.maxzoom : MAX_ZOOM;
-      const srcMinZoom = typeof sourceObj?.minzoom === "number" ? sourceObj.minzoom : MIN_ZOOM;
-      const effectiveTileZ = Math.max(srcMinZoom, Math.min(srcMaxZoom, reqZ));
-
-      const reqDir = TILE_URL.replace("{z}", String(reqZ)).replace(/\/\{x\}\/\{y\}\.png.*$/, "/");
-      const effDir = TILE_URL.replace("{z}", String(effectiveTileZ)).replace(/\/\{x\}\/\{y\}\.png.*$/, "/");
-
-      const winDpr = typeof window.devicePixelRatio === "number" ? window.devicePixelRatio : 1;
-      const canvas = map.getCanvas ? map.getCanvas() : null;
-      const rect = canvas ? canvas.getBoundingClientRect() : null;
-      const canvasRatio =
-        canvas && rect && rect.width > 0 ? Number((canvas.width / rect.width).toFixed(3)) : null;
-
-      let mlInternalScale = winDpr;
-      let mlDerivation = "fallback:window.devicePixelRatio";
-      if (typeof map.getPixelRatio === "function") {
-        mlInternalScale = map.getPixelRatio();
-        mlDerivation = "map.getPixelRatio()";
-      } else if (typeof map.transform?.devicePixelRatio === "number") {
-        mlInternalScale = map.transform.devicePixelRatio;
-        mlDerivation = "map.transform.devicePixelRatio";
-      } else if (typeof map.painter?.pixelRatio === "number") {
-        mlInternalScale = map.painter.pixelRatio;
-        mlDerivation = "map.painter.pixelRatio";
-      } else if (canvasRatio !== null) {
-        mlInternalScale = canvasRatio;
-        mlDerivation = "canvas.width/canvas.getBoundingClientRect().width";
-      }
-
-      const tileOverzoomScale = Number((2 ** (zNow - effectiveTileZ)).toFixed(3));
-      const worldCssWidth = TILE_SIZE * (2 ** zNow);
-      const worldPhysicalWidth = Math.round(worldCssWidth * mlInternalScale);
-      const resampling = map.getPaintProperty("world-raster-layer", "raster-resampling") || "linear";
-
-      return {
-        zNow,
-        reqZ,
-        effectiveTileZ,
-        reqDir,
-        effDir,
-        winDpr,
-        canvasRatio,
-        mlInternalScale,
-        mlDerivation,
-        tileOverzoomScale,
-        worldCssWidth: Math.round(worldCssWidth),
-        worldPhysicalWidth,
-        resampling
-      };
-    };
-
-    const renderMetrics = () => {
-      if (!metricsEl) return;
-      const info = inspectScaleAndTiles();
-      const dirLine =
-        info.reqDir === info.effDir
-          ? `dir=${info.reqDir} (z=${info.reqZ}, tileSize=${TILE_SIZE})`
-          : `reqDir=${info.reqDir} (z=${info.reqZ}) -> effDir=${info.effDir} (z=${info.effectiveTileZ})`;
-
-      metricsEl.textContent =
-        `zoom=${info.zNow.toFixed(2)} (req=${info.reqZ}, mapMax=${map.getMaxZoom()}) | ${dirLine} | resample=${info.resampling}\n` +
-        `scale=${info.mlInternalScale}x [derived via ${info.mlDerivation}; window.devicePixelRatio=${info.winDpr}` +
-        (info.canvasRatio !== null ? `, canvas/css=${info.canvasRatio}` : "") +
-        `] | overzoom=${info.tileOverzoomScale}x | worldPx=${info.worldCssWidth}css / ${info.worldPhysicalWidth}phys\n` +
-        `ab=${AB_VARIANTS[activeVariant].label} | abLog=${abEventLog} | lastTile=${lastTileInfo} | err=${lastError}`;
-    };
-
-    const syncAbButtons = () => {
-      const setStyle = (btn, active) => {
-        if (!btn) return;
-        btn.style.background = active ? "#111827" : "transparent";
-        btn.style.color = active ? "#ffffff" : "#111827";
-      };
-      setStyle(abBtnA, activeVariant === "A");
-      setStyle(abBtnB, activeVariant === "B");
-    };
-
-    const applyAbVariant = (variantKey, source = "ui") => {
-      if (!AB_VARIANTS[variantKey]) return;
-      activeVariant = variantKey;
-      syncAbButtons();
-      const cfg = AB_VARIANTS[variantKey];
-      if (map.getLayer("cluster-count-glyphs")) {
-        map.setLayoutProperty("cluster-count-glyphs", "text-field", cfg.textField);
-        map.setLayoutProperty("cluster-count-glyphs", "text-size", cfg.textSize);
-        map.setPaintProperty("cluster-count-glyphs", "text-color", cfg.textColor);
-        map.setPaintProperty("cluster-count-glyphs", "text-halo-color", cfg.textHaloColor);
-        map.setPaintProperty("cluster-count-glyphs", "text-halo-width", cfg.textHaloWidth);
-      }
-      abEventLog = `variant=${cfg.label} via ${source} @z=${map.getZoom().toFixed(2)}`;
-      console.info("[AB Cluster Glyph]", abEventLog);
-      renderMetrics();
-    };
-
-    abBtnA?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      applyAbVariant("A", "button");
-    });
-
-    abBtnB?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      applyAbVariant("B", "button");
-    });
-
     const geojson = {
       type: "FeatureCollection",
       features: markers.map((m) => ({
@@ -287,12 +149,18 @@
       }
     };
 
+    const updateMetrics = () => {
+      if (metricsEl) {
+        metricsEl.textContent = `Zoom: ${clampInt(map.getZoom())} (${MIN_ZOOM}-${MAX_ZOOM}) | Places: ${markers.length}`;
+      }
+    };
+
     const stepZoom = (delta) => {
       const next = clampInt(Math.round(map.getZoom()) + delta);
       map.stop();
       map.setZoom(next);
       updateZoomButtons();
-      renderMetrics();
+      updateMetrics();
     };
 
     zoomInBtn?.addEventListener("click", (e) => {
@@ -315,33 +183,15 @@
       }
     });
 
-    map.on("dataloading", (e) => {
-      const c = e?.tile?.tileID?.canonical;
-      if (c) {
-        lastTileInfo = TILE_URL.replace("{z}", String(c.z)).replace("{x}", String(c.x)).replace("{y}", String(c.y));
-        renderMetrics();
-      }
-    });
-
-    map.on("error", (e) => {
-      const c = e?.tile?.tileID?.canonical;
-      const tilePath = c
-        ? TILE_URL.replace("{z}", String(c.z)).replace("{x}", String(c.x)).replace("{y}", String(c.y))
-        : "";
-      lastError = `${e?.error?.message || e?.type || "map error"}${tilePath ? ` (${tilePath})` : ""}`;
-      renderMetrics();
-    });
-
     map.on("load", () => {
       map.resize();
-      const cfg = AB_VARIANTS[activeVariant];
 
       map.addSource("places", {
         type: "geojson",
         data: geojson,
         cluster: true,
-        clusterMaxZoom: MAX_ZOOM - 1,
-        clusterRadius: 50
+        clusterMaxZoom: MAX_ZOOM,
+        clusterRadius: 120
       });
 
       map.addLayer({
@@ -358,20 +208,18 @@
       });
 
       map.addLayer({
-        id: "cluster-count-glyphs",
+        id: "cluster-count",
         type: "symbol",
         source: "places",
         filter: ["has", "point_count"],
         layout: {
-          "text-field": cfg.textField,
-          "text-font": ["Noto Sans Bold", "Arial Unicode MS Bold"],
-          "text-size": cfg.textSize,
+          "text-field": "{point_count_abbreviated}",
+          "text-font": ["Noto Sans Bold"],
+          "text-size": 13,
           "text-allow-overlap": true
         },
         paint: {
-          "text-color": cfg.textColor,
-          "text-halo-color": cfg.textHaloColor,
-          "text-halo-width": cfg.textHaloWidth
+          "text-color": "#ffffff"
         }
       });
 
@@ -392,16 +240,14 @@
         const f = e.features?.[0];
         if (!f) return;
         const clusterId = f.properties.cluster_id;
-        const count = f.properties.point_count;
-        abEventLog = `click-cluster(n=${count}) variant=${AB_VARIANTS[activeVariant].label} @z=${map.getZoom().toFixed(2)}`;
-        console.info("[AB Cluster Glyph]", abEventLog);
-        renderMetrics();
-
         const src = map.getSource("places");
         if (src && typeof src.getClusterExpansionZoom === "function") {
           src.getClusterExpansionZoom(clusterId, (err, zoom) => {
             if (err) return;
-            map.easeTo({ center: f.geometry.coordinates.slice(), zoom: Math.min(MAX_ZOOM, zoom) });
+            map.easeTo({
+              center: f.geometry.coordinates.slice(),
+              zoom: Math.min(MAX_ZOOM, zoom)
+            });
           });
         }
       });
@@ -442,22 +288,16 @@
       });
 
       updateZoomButtons();
-      renderMetrics();
-    });
-
-    map.on("zoom", () => {
-      renderMetrics();
+      updateMetrics();
     });
 
     map.on("zoomend", () => {
       updateZoomButtons();
-      renderMetrics();
+      updateMetrics();
     });
 
-    syncAbButtons();
     updateZoomButtons();
-    renderMetrics();
+    updateMetrics();
   })();
 </script>
-
 
