@@ -1,5 +1,9 @@
 <div id="places-map-wrap" style="position: relative; height: 460px; margin-bottom: 1.75rem; background: #1e293b; overflow: hidden; border-radius: 6px;">
   <div id="places-map" tabindex="0" role="region" aria-label="Interactive world places map" style="width: 100%; height: 100%; outline: none;"></div>
+  <div style="position: absolute; top: 0.65rem; left: 0.65rem; z-index: 10; display: flex; gap: 0.25rem; background: rgba(255, 255, 255, 0.94); padding: 0.25rem; border-radius: 6px; border: 1px solid rgba(17, 24, 39, 0.2);">
+    <button id="ab-variant-a" type="button" data-ab="A" style="padding: 0.25rem 0.55rem; border: none; border-radius: 4px; font-size: 0.78rem; font-weight: 700; cursor: pointer; background: #111827; color: #ffffff;">Glyph A</button>
+    <button id="ab-variant-b" type="button" data-ab="B" style="padding: 0.25rem 0.55rem; border: none; border-radius: 4px; font-size: 0.78rem; font-weight: 700; cursor: pointer; background: transparent; color: #111827;">Glyph B</button>
+  </div>
   <div style="position: absolute; top: 0.65rem; right: 0.65rem; z-index: 10; display: flex; flex-direction: column; gap: 0.35rem;">
     <button id="places-zoom-in" type="button" aria-label="Zoom in one level" style="width: 38px; height: 38px; border: 1px solid rgba(17, 24, 39, 0.25); border-radius: 6px; background: #ffffff; color: #111827; font-size: 1.25rem; font-weight: 700; line-height: 1; cursor: pointer; touch-action: manipulation;">+</button>
     <button id="places-zoom-out" type="button" aria-label="Zoom out one level" style="width: 38px; height: 38px; border: 1px solid rgba(17, 24, 39, 0.25); border-radius: 6px; background: #ffffff; color: #111827; font-size: 1.25rem; font-weight: 700; line-height: 1; cursor: pointer; touch-action: manipulation;">&minus;</button>
@@ -15,9 +19,6 @@
 
 <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-
-
-
 <script>
   (() => {
     const TILE_URL = "/tiles/{z}/{x}/{y}.png";
@@ -25,17 +26,34 @@
     const MIN_ZOOM = 1;
     const MAX_ZOOM = 5;
     const INITIAL_ZOOM = 2;
+    const GLYPHS_URL = "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf";
 
-    const MARKER_RADIUS = 9;
-    const MARKER_STROKE = 2;
-    const CLUSTER_RADIUS = (MARKER_RADIUS + MARKER_STROKE) * 2 + 2;
-    const CLUSTER_MAX_ZOOM = 4;
+    const AB_VARIANTS = {
+      A: {
+        label: "A:plain-count",
+        textField: "{point_count_abbreviated}",
+        textSize: 13,
+        textColor: "#ffffff",
+        textHaloColor: "#0f172a",
+        textHaloWidth: 1.5
+      },
+      B: {
+        label: "B:hash-prefix",
+        textField: ["concat", "#", ["get", "point_count_abbreviated"]],
+        textSize: 14,
+        textColor: "#fde68a",
+        textHaloColor: "#111827",
+        textHaloWidth: 2
+      }
+    };
 
     const mapEl = document.getElementById("places-map");
     const metricsEl = document.getElementById("places-map-metrics");
     const latListEl = document.getElementById("places-lat-links");
     const zoomInBtn = document.getElementById("places-zoom-in");
     const zoomOutBtn = document.getElementById("places-zoom-out");
+    const abBtnA = document.getElementById("ab-variant-a");
+    const abBtnB = document.getElementById("ab-variant-b");
     if (!mapEl || typeof maplibregl === "undefined") return;
 
     const escapeHtml = (str) =>
@@ -87,8 +105,10 @@
     const avgLat = markers.reduce((s, m) => s + m.lat, 0) / markers.length;
     const avgLon = markers.reduce((s, m) => s + m.lon, 0) / markers.length;
 
+    let activeVariant = "A";
     let lastTileInfo = "none";
     let lastError = "none";
+    let abEventLog = "none";
 
     const map = new maplibregl.Map({
       container: mapEl,
@@ -96,9 +116,15 @@
       zoom: INITIAL_ZOOM,
       minZoom: MIN_ZOOM,
       maxZoom: MAX_ZOOM,
+      bearing: 0,
+      pitch: 0,
+      dragRotate: false,
+      pitchWithRotate: false,
+      touchPitch: false,
       renderWorldCopies: false,
       style: {
         version: 8,
+        glyphs: GLYPHS_URL,
         sources: {
           "world-raster": {
             type: "raster",
@@ -121,6 +147,10 @@
         ]
       }
     });
+
+    if (map.touchZoomRotate && typeof map.touchZoomRotate.disableRotation === "function") {
+      map.touchZoomRotate.disableRotation();
+    }
 
     const inspectScaleAndTiles = () => {
       const zNow = map.getZoom();
@@ -190,8 +220,45 @@
         `scale=${info.mlInternalScale}x [derived via ${info.mlDerivation}; window.devicePixelRatio=${info.winDpr}` +
         (info.canvasRatio !== null ? `, canvas/css=${info.canvasRatio}` : "") +
         `] | overzoom=${info.tileOverzoomScale}x | worldPx=${info.worldCssWidth}css / ${info.worldPhysicalWidth}phys\n` +
-        `lastTile=${lastTileInfo} | err=${lastError}`;
+        `ab=${AB_VARIANTS[activeVariant].label} | abLog=${abEventLog} | lastTile=${lastTileInfo} | err=${lastError}`;
     };
+
+    const syncAbButtons = () => {
+      const setStyle = (btn, active) => {
+        if (!btn) return;
+        btn.style.background = active ? "#111827" : "transparent";
+        btn.style.color = active ? "#ffffff" : "#111827";
+      };
+      setStyle(abBtnA, activeVariant === "A");
+      setStyle(abBtnB, activeVariant === "B");
+    };
+
+    const applyAbVariant = (variantKey, source = "ui") => {
+      if (!AB_VARIANTS[variantKey]) return;
+      activeVariant = variantKey;
+      syncAbButtons();
+      const cfg = AB_VARIANTS[variantKey];
+      if (map.getLayer("cluster-count-glyphs")) {
+        map.setLayoutProperty("cluster-count-glyphs", "text-field", cfg.textField);
+        map.setLayoutProperty("cluster-count-glyphs", "text-size", cfg.textSize);
+        map.setPaintProperty("cluster-count-glyphs", "text-color", cfg.textColor);
+        map.setPaintProperty("cluster-count-glyphs", "text-halo-color", cfg.textHaloColor);
+        map.setPaintProperty("cluster-count-glyphs", "text-halo-width", cfg.textHaloWidth);
+      }
+      abEventLog = `variant=${cfg.label} via ${source} @z=${map.getZoom().toFixed(2)}`;
+      console.info("[AB Cluster Glyph]", abEventLog);
+      renderMetrics();
+    };
+
+    abBtnA?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      applyAbVariant("A", "button");
+    });
+
+    abBtnB?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      applyAbVariant("B", "button");
+    });
 
     const geojson = {
       type: "FeatureCollection",
@@ -200,32 +267,6 @@
         geometry: { type: "Point", coordinates: [m.lon, m.lat] },
         properties: { name: m.name, pagesJson: JSON.stringify(m.pages) }
       }))
-    };
-
-    const renderLinkRow = (p, fallbackName) => {
-      const label = p.title || fallbackName || p.url;
-      const placeTag =
-        p._placeName && p._placeName !== p.title
-          ? `<div style="font-size:0.75rem;color:#4b5563;">${escapeHtml(p._placeName)}</div>`
-          : "";
-      const thumbHtml = p.thumb
-        ? `<a href="${escapeHtml(p.url)}" style="display:inline-flex;flex:0 0 auto;"><img src="${escapeHtml(p.thumb)}" alt="${escapeHtml(label)}" width="48" height="48" loading="lazy" style="width:48px;height:48px;object-fit:cover;border-radius:4px;display:block;" /></a>`
-        : "";
-      return `<div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.4rem;">${thumbHtml}<div><a href="${escapeHtml(p.url)}" style="font-weight:600;">${escapeHtml(label)}</a>${placeTag}</div></div>`;
-    };
-
-    const openLinksPopup = (lngLat, items, headerText) => {
-      const heading = headerText
-        ? `<div style="font-size:0.78rem;font-weight:700;color:#374151;margin-bottom:0.4rem;padding-bottom:0.25rem;border-bottom:1px solid #e5e7eb;">${escapeHtml(headerText)}</div>`
-        : "";
-      const body = items.length
-        ? items.map((item) => renderLinkRow(item, item._placeName)).join("")
-        : `<div>${escapeHtml(headerText || "Place")}</div>`;
-
-      new maplibregl.Popup({ maxWidth: "300px" })
-        .setLngLat(lngLat)
-        .setHTML(`<div style="color:#111827;max-height:240px;overflow-y:auto;padding-right:2px;">${heading}${body}</div>`)
-        .addTo(map);
     };
 
     const clampInt = (z) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(z)));
@@ -293,99 +334,111 @@
 
     map.on("load", () => {
       map.resize();
+      const cfg = AB_VARIANTS[activeVariant];
+
       map.addSource("places", {
         type: "geojson",
         data: geojson,
         cluster: true,
-        clusterRadius: CLUSTER_RADIUS,
-        clusterMaxZoom: CLUSTER_MAX_ZOOM
+        clusterMaxZoom: MAX_ZOOM - 1,
+        clusterRadius: 50
       });
 
       map.addLayer({
-        id: "places-clusters",
+        id: "clusters",
         type: "circle",
         source: "places",
         filter: ["has", "point_count"],
         paint: {
-          "circle-color": "#c2621a",
-          "circle-radius": [
-            "step",
-            ["get", "point_count"],
-            11,
-            5, 15,
-            15, 20
-          ],
+          "circle-color": ["step", ["get", "point_count"], "#2563eb", 10, "#d97706", 25, "#dc2626"],
+          "circle-radius": ["step", ["get", "point_count"], 18, 10, 24, 25, 30],
           "circle-stroke-width": 2,
           "circle-stroke-color": "#ffffff"
         }
       });
 
       map.addLayer({
-        id: "places-unclustered",
+        id: "cluster-count-glyphs",
+        type: "symbol",
+        source: "places",
+        filter: ["has", "point_count"],
+        layout: {
+          "text-field": cfg.textField,
+          "text-font": ["Noto Sans Bold", "Arial Unicode MS Bold"],
+          "text-size": cfg.textSize,
+          "text-allow-overlap": true
+        },
+        paint: {
+          "text-color": cfg.textColor,
+          "text-halo-color": cfg.textHaloColor,
+          "text-halo-width": cfg.textHaloWidth
+        }
+      });
+
+      map.addLayer({
+        id: "places-dots",
         type: "circle",
         source: "places",
         filter: ["!", ["has", "point_count"]],
         paint: {
-          "circle-radius": MARKER_RADIUS,
+          "circle-radius": 7,
           "circle-color": "#E5853B",
-          "circle-stroke-width": MARKER_STROKE,
+          "circle-stroke-width": 2,
           "circle-stroke-color": "#ffffff"
         }
       });
 
-      for (const layerId of ["places-clusters", "places-unclustered"]) {
-        map.on("mouseenter", layerId, () => {
-          map.getCanvas().style.cursor = "pointer";
-        });
-        map.on("mouseleave", layerId, () => {
-          map.getCanvas().style.cursor = "";
-        });
-      }
-
-      map.on("click", "places-clusters", async (e) => {
+      map.on("click", "clusters", (e) => {
         const f = e.features?.[0];
         if (!f) return;
         const clusterId = f.properties.cluster_id;
-        const pointCount = Number(f.properties.point_count) || 100;
-        const source = map.getSource("places");
-        if (!source || typeof source.getClusterLeaves !== "function") return;
+        const count = f.properties.point_count;
+        abEventLog = `click-cluster(n=${count}) variant=${AB_VARIANTS[activeVariant].label} @z=${map.getZoom().toFixed(2)}`;
+        console.info("[AB Cluster Glyph]", abEventLog);
+        renderMetrics();
 
-        try {
-          const leaves = await source.getClusterLeaves(clusterId, pointCount, 0);
-          const allLinks = [];
-          const placeNames = [];
-
-          for (const leaf of leaves || []) {
-            const pName = leaf.properties?.name || "";
-            if (pName && !placeNames.includes(pName)) placeNames.push(pName);
-            let pages = [];
-            try {
-              pages = JSON.parse(leaf.properties?.pagesJson || "[]");
-            } catch (_) {}
-            for (const p of pages) {
-              allLinks.push({ ...p, _placeName: pName });
-            }
-          }
-
-          const header =
-            placeNames.length > 1
-              ? `${placeNames.length} places (${allLinks.length} ${allLinks.length === 1 ? "link" : "links"})`
-              : placeNames[0] || `${leaves.length} places`;
-
-          openLinksPopup(f.geometry.coordinates.slice(), allLinks, header);
-        } catch (_) {}
+        const src = map.getSource("places");
+        if (src && typeof src.getClusterExpansionZoom === "function") {
+          src.getClusterExpansionZoom(clusterId, (err, zoom) => {
+            if (err) return;
+            map.easeTo({ center: f.geometry.coordinates.slice(), zoom: Math.min(MAX_ZOOM, zoom) });
+          });
+        }
       });
 
-      map.on("click", "places-unclustered", (e) => {
+      map.on("mouseenter", "clusters", () => {
+        map.getCanvas().style.cursor = "pointer";
+      });
+      map.on("mouseleave", "clusters", () => {
+        map.getCanvas().style.cursor = "";
+      });
+
+      map.on("mouseenter", "places-dots", () => {
+        map.getCanvas().style.cursor = "pointer";
+      });
+      map.on("mouseleave", "places-dots", () => {
+        map.getCanvas().style.cursor = "";
+      });
+
+      map.on("click", "places-dots", (e) => {
         const f = e.features?.[0];
         if (!f) return;
-        const pName = f.properties?.name || "";
         let pages = [];
-        try {
-          pages = JSON.parse(f.properties?.pagesJson || "[]");
-        } catch (_) {}
-        const items = pages.map((p) => ({ ...p, _placeName: pName }));
-        openLinksPopup(f.geometry.coordinates.slice(), items, pName);
+        try { pages = JSON.parse(f.properties.pagesJson || "[]"); } catch (_) {}
+        const html = pages.length
+          ? pages
+              .map((p) => {
+                const thumbHtml = p.thumb
+                  ? `<a href="${escapeHtml(p.url)}" style="display:inline-flex;flex:0 0 auto;"><img src="${escapeHtml(p.thumb)}" alt="${escapeHtml(p.title || f.properties.name)}" width="60" height="60" loading="lazy" style="width:60px;height:60px;object-fit:cover;border-radius:4px;display:block;" /></a>`
+                  : "";
+                return `<div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.35rem;">${thumbHtml}<a href="${escapeHtml(p.url)}">${escapeHtml(p.title)}</a></div>`;
+              })
+              .join("")
+          : `<div>${escapeHtml(f.properties.name)}</div>`;
+        new maplibregl.Popup({ maxWidth: "280px" })
+          .setLngLat(f.geometry.coordinates.slice())
+          .setHTML(`<div style="color:#111827;">${html}</div>`)
+          .addTo(map);
       });
 
       updateZoomButtons();
@@ -401,7 +454,10 @@
       renderMetrics();
     });
 
+    syncAbButtons();
     updateZoomButtons();
     renderMetrics();
   })();
 </script>
+
+
