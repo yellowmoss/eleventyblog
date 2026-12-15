@@ -72,7 +72,6 @@
     const avgLon = markers.reduce((s, m) => s + m.lon, 0) / markers.length;
 
     let tileErrors = 0;
-    let snapping = false;
 
     const map = new maplibregl.Map({
       container: mapEl,
@@ -111,17 +110,19 @@
       }))
     };
 
-    const getIntegerZoom = () => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(map.getZoom())));
+    const clampInt = (z) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(z)));
 
-    const setIntegerZoom = (targetZoom) => {
-      const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(targetZoom)));
-      if (Math.abs(map.getZoom() - clamped) < 1e-4) return;
-      snapping = true;
-      map.zoomTo(clamped, { duration: 150 });
+    const stepZoom = (delta) => {
+      const next = clampInt(Math.round(map.getZoom()) + delta);
+      if (Math.abs(map.getZoom() - next) > 1e-4) {
+        map.jumpTo({ zoom: next });
+      }
+      updateZoomButtons();
+      updateMetrics();
     };
 
     const updateZoomButtons = () => {
-      const z = getIntegerZoom();
+      const z = clampInt(map.getZoom());
       if (zoomInBtn) {
         const atMax = z >= MAX_ZOOM;
         zoomInBtn.disabled = atMax;
@@ -139,28 +140,28 @@
     const updateMetrics = () => {
       if (metricsEl) {
         metricsEl.textContent =
-          `Zoom: ${getIntegerZoom()} (${MIN_ZOOM}-${MAX_ZOOM}) | Places: ${markers.length}` +
+          `Zoom: ${map.getZoom().toFixed(2)} (${MIN_ZOOM}-${MAX_ZOOM}) | Places: ${markers.length}` +
           (tileErrors ? ` | Tile errors: ${tileErrors}` : "");
       }
     };
 
     zoomInBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
-      setIntegerZoom(getIntegerZoom() + 1);
+      stepZoom(1);
     });
 
     zoomOutBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
-      setIntegerZoom(getIntegerZoom() - 1);
+      stepZoom(-1);
     });
 
     mapEl.addEventListener("keydown", (e) => {
       if (e.key === "+" || e.key === "=" || e.key === "ArrowUp") {
         e.preventDefault();
-        setIntegerZoom(getIntegerZoom() + 1);
+        stepZoom(1);
       } else if (e.key === "-" || e.key === "_" || e.key === "ArrowDown") {
         e.preventDefault();
-        setIntegerZoom(getIntegerZoom() - 1);
+        stepZoom(-1);
       }
     });
 
@@ -211,15 +212,9 @@
     });
 
     map.on("zoomend", () => {
-      if (snapping) {
-        snapping = false;
-      } else {
-        const nearest = getIntegerZoom();
-        if (Math.abs(map.getZoom() - nearest) > 1e-4) {
-          snapping = true;
-          map.zoomTo(nearest, { duration: 100 });
-          return;
-        }
+      const nearest = clampInt(map.getZoom());
+      if (Math.abs(map.getZoom() - nearest) > 0.01) {
+        map.jumpTo({ zoom: nearest });
       }
       updateZoomButtons();
       updateMetrics();
