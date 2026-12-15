@@ -183,6 +183,20 @@
       }
     });
 
+    const renderPageRows = (pages, fallbackLabel) => {
+      if (!pages || !pages.length) {
+        return `<div>${escapeHtml(fallbackLabel)}</div>`;
+      }
+      return pages
+        .map((p) => {
+          const thumbHtml = p.thumb
+            ? `<a href="${escapeHtml(p.url)}" style="display:inline-flex;flex:0 0 auto;"><img src="${escapeHtml(p.thumb)}" alt="${escapeHtml(p.title || fallbackLabel)}" width="60" height="60" loading="lazy" style="width:60px;height:60px;object-fit:cover;border-radius:4px;display:block;" /></a>`
+            : "";
+          return `<div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.35rem;">${thumbHtml}<a href="${escapeHtml(p.url)}">${escapeHtml(p.title)}</a></div>`;
+        })
+        .join("");
+    };
+
     map.on("load", () => {
       map.resize();
 
@@ -240,15 +254,54 @@
         const f = e.features?.[0];
         if (!f) return;
         const clusterId = f.properties.cluster_id;
+        const pointCount = f.properties.point_count;
+        const coords = f.geometry.coordinates.slice();
         const src = map.getSource("places");
-        if (src && typeof src.getClusterExpansionZoom === "function") {
-          src.getClusterExpansionZoom(clusterId, (err, zoom) => {
-            if (err) return;
-            map.easeTo({
-              center: f.geometry.coordinates.slice(),
-              zoom: Math.min(MAX_ZOOM, zoom)
-            });
+
+        const openClusterPopup = (leaves) => {
+          const rowsHtml = (leaves || [])
+            .map((leaf) => {
+              const placeName = leaf.properties?.name || "Place";
+              let leafPages = [];
+              try {
+                leafPages = JSON.parse(leaf.properties?.pagesJson || "[]");
+              } catch (_) {}
+              const headerHtml = `<div style="font-weight:700;font-size:0.85rem;margin-bottom:0.2rem;">${escapeHtml(placeName)}</div>`;
+              return `<div style="margin-bottom:0.5rem;padding-bottom:0.35rem;border-bottom:1px solid rgba(17,24,39,0.12);">${headerHtml}${renderPageRows(leafPages, placeName)}</div>`;
+            })
+            .join("");
+
+          const zoomBtnId = `cluster-zoom-${clusterId}-${Date.now()}`;
+          const footerHtml = `<button id="${zoomBtnId}" type="button" style="margin-top:0.25rem;padding:0.25rem 0.55rem;border:1px solid rgba(17,24,39,0.25);border-radius:4px;background:#f3f4f6;color:#111827;font-size:0.78rem;font-weight:600;cursor:pointer;">Zoom into cluster</button>`;
+
+          const popup = new maplibregl.Popup({ maxWidth: "300px" })
+            .setLngLat(coords)
+            .setHTML(`<div style="color:#111827;max-height:240px;overflow-y:auto;"><div style="font-weight:700;margin-bottom:0.4rem;">${escapeHtml(String(pointCount))} places in cluster</div>${rowsHtml}${footerHtml}</div>`)
+            .addTo(map);
+
+          const zoomBtn = document.getElementById(zoomBtnId);
+          zoomBtn?.addEventListener("click", () => {
+            popup.remove();
+            if (src && typeof src.getClusterExpansionZoom === "function") {
+              src.getClusterExpansionZoom(clusterId, (err, zoom) => {
+                if (err) return;
+                const nextZoom = clampInt(Math.max(Math.round(map.getZoom()) + 1, zoom));
+                map.easeTo({ center: coords, zoom: nextZoom });
+              });
+            }
           });
+        };
+
+        if (src && typeof src.getClusterLeaves === "function") {
+          src.getClusterLeaves(clusterId, Math.max(20, Number(pointCount) || 20), 0, (err, leaves) => {
+            if (err) {
+              openClusterPopup([]);
+              return;
+            }
+            openClusterPopup(leaves);
+          });
+        } else {
+          openClusterPopup([]);
         }
       });
 
@@ -271,16 +324,7 @@
         if (!f) return;
         let pages = [];
         try { pages = JSON.parse(f.properties.pagesJson || "[]"); } catch (_) {}
-        const html = pages.length
-          ? pages
-              .map((p) => {
-                const thumbHtml = p.thumb
-                  ? `<a href="${escapeHtml(p.url)}" style="display:inline-flex;flex:0 0 auto;"><img src="${escapeHtml(p.thumb)}" alt="${escapeHtml(p.title || f.properties.name)}" width="60" height="60" loading="lazy" style="width:60px;height:60px;object-fit:cover;border-radius:4px;display:block;" /></a>`
-                  : "";
-                return `<div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.35rem;">${thumbHtml}<a href="${escapeHtml(p.url)}">${escapeHtml(p.title)}</a></div>`;
-              })
-              .join("")
-          : `<div>${escapeHtml(f.properties.name)}</div>`;
+        const html = renderPageRows(pages, f.properties.name);
         new maplibregl.Popup({ maxWidth: "280px" })
           .setLngLat(f.geometry.coordinates.slice())
           .setHTML(`<div style="color:#111827;">${html}</div>`)
