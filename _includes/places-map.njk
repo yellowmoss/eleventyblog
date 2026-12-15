@@ -73,7 +73,7 @@
     const map = new maplibregl.Map({
       container: mapEl,
       center: [avgLon, avgLat],
-      zoom: 2.5,
+      zoom: 2,
       minZoom: MIN_ZOOM,
       maxZoom: MAX_ZOOM,
       renderWorldCopies: false,
@@ -114,10 +114,10 @@
     };
 
     zoomInBtn?.addEventListener("click", () => {
-      map.zoomTo(Math.min(MAX_ZOOM, map.getZoom() + 0.5), { duration: 150 });
+      map.zoomTo(Math.min(MAX_ZOOM, map.getZoom() + 1), { duration: 150 });
     });
     zoomOutBtn?.addEventListener("click", () => {
-      map.zoomTo(Math.max(MIN_ZOOM, map.getZoom() - 0.5), { duration: 150 });
+      map.zoomTo(Math.max(MIN_ZOOM, map.getZoom() - 1), { duration: 150 });
     });
 
     map.on("load", () => {
