@@ -1,11 +1,9 @@
 <div id="places-map-wrap" style="position: relative; height: 460px; margin-bottom: 1.75rem; background: #1e293b; overflow: hidden; border-radius: 6px; touch-action: none;">
-  <canvas id="places-map-gl" style="display: block; width: 100%; height: 100%; cursor: grab;"></canvas>
-  <canvas id="places-map-markers" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;"></canvas>
+  <div id="places-map" style="width: 100%; height: 100%;"></div>
   <div id="places-map-zoom-controls" style="position: absolute; top: 0.65rem; right: 0.65rem; z-index: 10; display: flex; flex-direction: column; gap: 0.35rem;">
     <button id="places-zoom-in" type="button" aria-label="Zoom in" style="width: 34px; height: 34px; border: 1px solid rgba(17, 24, 39, 0.2); border-radius: 6px; background: #ffffff; color: #111827; font-size: 1.15rem; font-weight: 700; line-height: 1; cursor: pointer; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);">+</button>
     <button id="places-zoom-out" type="button" aria-label="Zoom out" style="width: 34px; height: 34px; border: 1px solid rgba(17, 24, 39, 0.2); border-radius: 6px; background: #ffffff; color: #111827; font-size: 1.15rem; font-weight: 700; line-height: 1; cursor: pointer; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);">&minus;</button>
   </div>
-  <div id="places-map-popup" style="display: none; position: absolute; z-index: 10; background: #ffffff; color: #111827; padding: 0.6rem 0.7rem; border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28); max-height: 260px; overflow-y: auto; min-width: 220px; max-width: 300px;"></div>
 </div>
 <p id="places-map-metrics" style="font-size: 0.85rem; opacity: 0.8; margin-top: -1rem; margin-bottom: 1.5rem;"></p>
 <section class="places-lat-index" aria-labelledby="places-lat-heading">
@@ -13,42 +11,32 @@
   <div id="places-lat-links" class="places-lat-links"></div>
 </section>
 
+<link href="https://unpkg.com/maplibre-gl@latest/dist/maplibre-gl.css" rel="stylesheet" />
+<script src="https://unpkg.com/maplibre-gl@latest/dist/maplibre-gl.js"></script>
 <script>
   (() => {
     const tStart = performance.now();
     let tFirstReady = null;
 
-    // If served under a GitHub Pages repo subpath (e.g. /mysite/), update both paths accordingly.
-    // const WORLD_IMAGE_URL = "/tiles/world-z4.png";
-    const WORLD_IMAGE_URL = "/tiles/world-e.png";
+    // If served under a subpath (e.g. /mysite/), update to "/mysite/tiles/{z}/{x}/{y}.png"
     const TILE_URL = "/tiles/{z}/{x}/{y}.png";
-
-    const TOP_LAT = 80.69;
-    const BOTTOM_LAT = -76.81;
-    const WORLD_W4 = 8192;
-    const WORLD_H4 = 3584; // 14 * 256
     const TILE_SIZE = 256;
-    const MIN_ZOOM = 2.0;
-    const MAX_ZOOM = 4.0;
-    const OVERLAP_THRESHOLD_PX = 15;
+    const MIN_ZOOM = 1;
+    const MAX_ZOOM = 5;
 
     const wrapEl = document.getElementById("places-map-wrap");
-    const canvas = document.getElementById("places-map-gl");
-    const markerCanvas = document.getElementById("places-map-markers");
+    const mapContainer = document.getElementById("places-map");
     const zoomInBtn = document.getElementById("places-zoom-in");
     const zoomOutBtn = document.getElementById("places-zoom-out");
-    const popupEl = document.getElementById("places-map-popup");
     const metricsEl = document.getElementById("places-map-metrics");
     const latListEl = document.getElementById("places-lat-links");
-    if (!wrapEl || !canvas || !markerCanvas || !popupEl) return;
+    if (!wrapEl || !mapContainer) return;
 
-    const mctx = markerCanvas.getContext("2d");
     const setMetricsText = (text) => {
       if (metricsEl) metricsEl.textContent = text;
     };
 
     const showFallbackMessage = (msg) => {
-      popupEl.style.display = "none";
       const fallback = document.createElement("div");
       fallback.style.cssText = "padding: 1rem; color: #f8fafc;";
       fallback.textContent = msg;
@@ -59,6 +47,13 @@
     const getPlaceName = (meta, fallbackId) => {
       return meta?.names?.en || meta?.name || fallbackId;
     };
+
+    const escapeHtml = (str) =>
+      String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
 
     const placesIndex = {{ (places_index or {}) | dump | safe }};
     const groupedPages = {{ (collections.placesGrouped or {}) | dump | safe }};
@@ -108,541 +103,177 @@
       return;
     }
 
-    const gl = canvas.getContext("webgl", {
-      alpha: false,
-      antialias: true,
-      preserveDrawingBuffer: false
-    });
-
-    if (!gl) {
-      showFallbackMessage("WebGL is not supported on this device/browser.");
+    if (typeof maplibregl === "undefined") {
+      showFallbackMessage("MapLibre GL JS failed to load.");
       return;
     }
-
-    const vsSource = `
-      attribute vec2 a_pos;
-      attribute vec2 a_tex;
-      uniform vec2 u_resolution;
-      varying vec2 v_tex;
-      void main() {
-        vec2 zeroToOne = a_pos / u_resolution;
-        vec2 clipSpace = zeroToOne * 2.0 - 1.0;
-        gl_Position = vec4(clipSpace * vec2(1.0, -1.0), 0.0, 1.0);
-        v_tex = a_tex;
-      }
-    `;
-
-    const fsSource = `
-      precision mediump float;
-      uniform sampler2D u_tex;
-      varying vec2 v_tex;
-      void main() {
-        gl_FragColor = texture2D(u_tex, v_tex);
-      }
-    `;
-
-    const compileShader = (type, src) => {
-      const shader = gl.createShader(type);
-      gl.shaderSource(shader, src);
-      gl.compileShader(shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-        const info = gl.getShaderInfoLog(shader);
-        gl.deleteShader(shader);
-        throw new Error(info || "Shader compile error");
-      }
-      return shader;
-    };
-
-    const program = gl.createProgram();
-    gl.attachShader(program, compileShader(gl.VERTEX_SHADER, vsSource));
-    gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, fsSource));
-    gl.linkProgram(program);
-    gl.useProgram(program);
-
-    const aPosLoc = gl.getAttribLocation(program, "a_pos");
-    const aTexLoc = gl.getAttribLocation(program, "a_tex");
-    const uResLoc = gl.getUniformLocation(program, "u_resolution");
-    const uTexLoc = gl.getUniformLocation(program, "u_tex");
-
-    const posBuf = gl.createBuffer();
-    const texBuf = gl.createBuffer();
-    const mapTexture = gl.createTexture();
-
-    gl.bindTexture(gl.TEXTURE_2D, mapTexture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-
-    // Coordinate helpers in zoom-4 world pixels (8192 x 3584)
-    const lonToWorldX4 = (lon) => ((lon + 180) / 360) * WORLD_W4;
-    const latToWorldY4 = (lat) => ((TOP_LAT - lat) / (TOP_LAT - BOTTOM_LAT)) * WORLD_H4;
-
-    const cam = {
-      zoom: 2.5,
-      worldX4: 0,
-      worldY4: 0,
-      viewW: wrapEl.clientWidth || 800,
-      viewH: wrapEl.clientHeight || 460,
-      dpr: Math.min(window.devicePixelRatio || 1, 2),
-      dirty: true
-    };
-
-    const getScaleFromZ4 = (z = cam.zoom) => Math.pow(2, z - 4);
-
-    const clampCamera = () => {
-      const scale = getScaleFromZ4();
-      const visibleWorldW4 = cam.viewW / scale;
-      const visibleWorldH4 = cam.viewH / scale;
-
-      if (visibleWorldW4 >= WORLD_W4) {
-        cam.worldX4 = (WORLD_W4 - visibleWorldW4) / 2;
-      } else {
-        cam.worldX4 = Math.max(0, Math.min(WORLD_W4 - visibleWorldW4, cam.worldX4));
-      }
-
-      if (visibleWorldH4 >= WORLD_H4) {
-        cam.worldY4 = (WORLD_H4 - visibleWorldH4) / 2;
-      } else {
-        cam.worldY4 = Math.max(0, Math.min(WORLD_H4 - visibleWorldH4, cam.worldY4));
-      }
-    };
-
-    const resizeViewport = () => {
-      cam.viewW = wrapEl.clientWidth || 800;
-      cam.viewH = wrapEl.clientHeight || 460;
-      cam.dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const pixelW = Math.round(cam.viewW * cam.dpr);
-      const pixelH = Math.round(cam.viewH * cam.dpr);
-      canvas.width = pixelW;
-      canvas.height = pixelH;
-      markerCanvas.width = pixelW;
-      markerCanvas.height = pixelH;
-      gl.viewport(0, 0, pixelW, pixelH);
-      clampCamera();
-      cam.dirty = true;
-    };
 
     const lats = markers.map((m) => m.lat);
     const lons = markers.map((m) => m.lon);
     const centerLat = (Math.min(...lats) + Math.max(...lats)) / 2;
     const centerLon = (Math.min(...lons) + Math.max(...lons)) / 2;
-    resizeViewport();
-    const initScale = getScaleFromZ4();
-    cam.worldX4 = lonToWorldX4(centerLon) - (cam.viewW / initScale) / 2;
-    cam.worldY4 = latToWorldY4(centerLat) - (cam.viewH / initScale) / 2;
-    clampCamera();
 
-    let texSource = null;
-    let textureReady = false;
+    const geojsonData = {
+      type: "FeatureCollection",
+      features: markers.map((m) => ({
+        type: "Feature",
+        geometry: {
+          type: "Point",
+          coordinates: [m.lon, m.lat]
+        },
+        properties: {
+          id: m.id,
+          name: m.name,
+          pagesJson: JSON.stringify(m.pages || [])
+        }
+      }))
+    };
+
     let tileErrors = 0;
 
-    const uploadTextureSource = (src) => {
-      texSource = src;
-      gl.bindTexture(gl.TEXTURE_2D, mapTexture);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
-      textureReady = true;
-      if (tFirstReady === null) {
-        tFirstReady = Math.round(performance.now() - tStart);
-      }
-      cam.dirty = true;
-    };
-
-    const buildFromZoom4Tiles = () => {
-      const offscreen = document.createElement("canvas");
-      offscreen.width = WORLD_W4;
-      offscreen.height = WORLD_H4;
-      const octx = offscreen.getContext("2d");
-      octx.fillStyle = "#1e293b";
-      octx.fillRect(0, 0, WORLD_W4, WORLD_H4);
-
-      const cols = Math.ceil(WORLD_W4 / TILE_SIZE); // 32
-      const rows = Math.ceil(WORLD_H4 / TILE_SIZE); // 14
-      let loadedCount = 0;
-
-      for (let ty = 0; ty < rows; ty++) {
-        for (let tx = 0; tx < cols; tx++) {
-          const img = new Image();
-          img.decoding = "async";
-          img.onload = () => {
-            octx.drawImage(img, tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
-            loadedCount += 1;
-            if (!textureReady || loadedCount % 8 === 0 || loadedCount === cols * rows) {
-              uploadTextureSource(offscreen);
-            }
-          };
-          img.onerror = () => {
-            tileErrors += 1;
-          };
-          img.src = TILE_URL
-            .replace("{z}", "4")
-            .replace("{x}", String(tx))
-            .replace("{y}", String(ty));
-        }
-      }
-    };
-
-    const probeImg = new Image();
-    probeImg.decoding = "async";
-    probeImg.onload = () => {
-      uploadTextureSource(probeImg);
-    };
-    probeImg.onerror = () => {
-      buildFromZoom4Tiles();
-    };
-    probeImg.src = WORLD_IMAGE_URL;
-
-    const latLonToScreen = (lat, lon) => {
-      const scale = getScaleFromZ4();
-      return {
-        x: (lonToWorldX4(lon) - cam.worldX4) * scale,
-        y: (latToWorldY4(lat) - cam.worldY4) * scale
-      };
-    };
-
-    const assimilateMarkers = () => {
-      const clusters = [];
-      for (const item of markers) {
-        const pt = latLonToScreen(item.lat, item.lon);
-        let target = null;
-
-        for (const c of clusters) {
-          const cpt = latLonToScreen(c.lat, c.lon);
-          if (Math.hypot(pt.x - cpt.x, pt.y - cpt.y) < OVERLAP_THRESHOLD_PX) {
-            target = c;
-            break;
+    const map = new maplibregl.Map({
+      container: mapContainer,
+      center: [centerLon, centerLat],
+      zoom: 2.5,
+      minZoom: MIN_ZOOM,
+      maxZoom: MAX_ZOOM,
+      renderWorldCopies: false,
+      style: {
+        version: 8,
+        sources: {
+          "world-tiles": {
+            type: "raster",
+            tiles: [TILE_URL],
+            tileSize: TILE_SIZE,
+            minzoom: MIN_ZOOM,
+            maxzoom: MAX_ZOOM
           }
-        }
-
-        if (target) {
-          target.places.push(item);
-        } else {
-          clusters.push({ lat: item.lat, lon: item.lon, places: [item] });
-        }
-      }
-      return clusters.map((c) => {
-        const pt = latLonToScreen(c.lat, c.lon);
-        return { ...c, sx: pt.x, sy: pt.y };
-      });
-    };
-
-    const drawMarkersOverlay = (clusters) => {
-      mctx.save();
-      mctx.setTransform(cam.dpr, 0, 0, cam.dpr, 0, 0);
-      mctx.clearRect(0, 0, cam.viewW, cam.viewH);
-
-      for (const c of clusters) {
-        if (c.sx < -20 || c.sx > cam.viewW + 20 || c.sy < -20 || c.sy > cam.viewH + 20) continue;
-        const isAssimilated = c.places.length > 1;
-        mctx.beginPath();
-        mctx.arc(c.sx, c.sy, 7, 0, Math.PI * 2);
-        mctx.fillStyle = isAssimilated ? "#C2410C" : "#E5853B";
-        mctx.fill();
-        mctx.lineWidth = 2;
-        mctx.strokeStyle = "#ffffff";
-        mctx.stroke();
-      }
-
-      mctx.restore();
-    };
-
-    let renderedClusters = [];
-
-    const closePopup = () => {
-      popupEl.style.display = "none";
-      popupEl.innerHTML = "";
-    };
-
-    const openPopupForCluster = (cluster, sx, sy) => {
-      popupEl.innerHTML = "";
-      for (const place of cluster.places) {
-        for (const p of place.pages || []) {
-          const rowEl = document.createElement("div");
-          rowEl.style.cssText = "display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.4rem;";
-
-          if (p.thumb) {
-            const thumbLink = document.createElement("a");
-            thumbLink.href = p.url;
-            thumbLink.style.cssText = "display: inline-flex; flex: 0 0 auto;";
-
-            const thumbEl = document.createElement("img");
-            thumbEl.src = p.thumb;
-            thumbEl.alt = p.title || place.name;
-            thumbEl.width = 120;
-            thumbEl.height = 120;
-            thumbEl.loading = "lazy";
-            thumbEl.style.cssText = "width: 60px; height: 60px; object-fit: cover; border-radius: 4px; display: block;";
-            thumbLink.appendChild(thumbEl);
-            rowEl.appendChild(thumbLink);
+        },
+        layers: [
+          {
+            id: "world-raster-layer",
+            type: "raster",
+            source: "world-tiles"
           }
-
-          const linkEl = document.createElement("a");
-          linkEl.href = p.url;
-          linkEl.textContent = p.title;
-          rowEl.appendChild(linkEl);
-          popupEl.appendChild(rowEl);
-        }
+        ]
       }
+    });
 
-      popupEl.style.display = "block";
-      const popW = popupEl.offsetWidth || 240;
-      const popH = popupEl.offsetHeight || 120;
-      const left = Math.max(8, Math.min(cam.viewW - popW - 8, sx + 12));
-      const top = Math.max(8, Math.min(cam.viewH - popH - 8, sy - popH / 2));
-      popupEl.style.left = `${Math.round(left)}px`;
-      popupEl.style.top = `${Math.round(top)}px`;
+    const updateMetrics = () => {
+      const renderedPts = map.isStyleLoaded() && map.getLayer("places-points")
+        ? map.queryRenderedFeatures({ layers: ["places-points"] }).length
+        : markers.length;
+      setMetricsText(
+        `MapLibre GL | z=${map.getZoom().toFixed(2)} | visible points=${renderedPts}` +
+        ` | first ready: ${tFirstReady !== null ? `${tFirstReady} ms` : "loading"}` +
+        (tileErrors ? ` | tile errors: ${tileErrors}` : "")
+      );
     };
 
     const updateZoomButtons = () => {
+      const z = map.getZoom();
       if (zoomInBtn) {
-        const atMax = cam.zoom >= MAX_ZOOM - 1e-4;
+        const atMax = z >= MAX_ZOOM - 1e-4;
         zoomInBtn.disabled = atMax;
         zoomInBtn.style.opacity = atMax ? "0.45" : "1";
         zoomInBtn.style.cursor = atMax ? "default" : "pointer";
       }
       if (zoomOutBtn) {
-        const atMin = cam.zoom <= MIN_ZOOM + 1e-4;
+        const atMin = z <= MIN_ZOOM + 1e-4;
         zoomOutBtn.disabled = atMin;
         zoomOutBtn.style.opacity = atMin ? "0.45" : "1";
         zoomOutBtn.style.cursor = atMin ? "default" : "pointer";
       }
     };
 
-    const setContinuousZoomAtPoint = (nextZoom, px, py) => {
-      const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
-      if (Math.abs(clamped - cam.zoom) < 1e-5) return;
-      const oldScale = getScaleFromZ4(cam.zoom);
-      const newScale = getScaleFromZ4(clamped);
-
-      const anchorWorldX4 = cam.worldX4 + px / oldScale;
-      const anchorWorldY4 = cam.worldY4 + py / oldScale;
-
-      cam.zoom = clamped;
-      cam.worldX4 = anchorWorldX4 - px / newScale;
-      cam.worldY4 = anchorWorldY4 - py / newScale;
-      clampCamera();
-      closePopup();
-      cam.dirty = true;
-    };
-
     if (zoomInBtn) {
       zoomInBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        setContinuousZoomAtPoint(cam.zoom + 0.35, cam.viewW / 2, cam.viewH / 2);
+        map.zoomTo(Math.min(MAX_ZOOM, map.getZoom() + 0.5), { duration: 150 });
       });
     }
 
     if (zoomOutBtn) {
       zoomOutBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        setContinuousZoomAtPoint(cam.zoom - 0.35, cam.viewW / 2, cam.viewH / 2);
+        map.zoomTo(Math.max(MIN_ZOOM, map.getZoom() - 0.5), { duration: 150 });
       });
     }
 
-    let mouseDragging = false;
-    let mouseMoved = false;
-    let lastMouseX = 0;
-    let lastMouseY = 0;
-
-    canvas.addEventListener("pointerdown", (e) => {
-      if (e.pointerType === "touch") return;
-      mouseDragging = true;
-      mouseMoved = false;
-      lastMouseX = e.clientX;
-      lastMouseY = e.clientY;
-      canvas.setPointerCapture(e.pointerId);
-      canvas.style.cursor = "grabbing";
+    map.on("error", (e) => {
+      if (e?.error?.status || e?.sourceId === "world-tiles") {
+        tileErrors += 1;
+        updateMetrics();
+      }
     });
 
-    canvas.addEventListener("pointermove", (e) => {
-      if (e.pointerType === "touch" || !mouseDragging) return;
-      const dx = e.clientX - lastMouseX;
-      const dy = e.clientY - lastMouseY;
-      if (Math.hypot(dx, dy) > 4) mouseMoved = true;
-      lastMouseX = e.clientX;
-      lastMouseY = e.clientY;
+    map.on("load", () => {
+      if (tFirstReady === null) {
+        tFirstReady = Math.round(performance.now() - tStart);
+      }
 
-      const scale = getScaleFromZ4();
-      cam.worldX4 -= dx / scale;
-      cam.worldY4 -= dy / scale;
-      clampCamera();
-      closePopup();
-      cam.dirty = true;
-    });
+      map.addSource("places-source", {
+        type: "geojson",
+        data: geojsonData
+      });
 
-    canvas.addEventListener("pointerup", (e) => {
-      if (e.pointerType === "touch" || !mouseDragging) return;
-      mouseDragging = false;
-      canvas.style.cursor = "grab";
-      if (!mouseMoved) {
-        const rect = canvas.getBoundingClientRect();
-        const px = e.clientX - rect.left;
-        const py = e.clientY - rect.top;
-        const hit = renderedClusters.find((c) => Math.hypot(c.sx - px, c.sy - py) <= 13);
-        if (hit) {
-          openPopupForCluster(hit, hit.sx, hit.sy);
-        } else {
-          closePopup();
+      map.addLayer({
+        id: "places-points",
+        type: "circle",
+        source: "places-source",
+        paint: {
+          "circle-radius": 7,
+          "circle-color": "#E5853B",
+          "circle-stroke-width": 2,
+          "circle-stroke-color": "#ffffff"
         }
-      }
-    });
+      });
 
-    let touchMode = null;
-    let touchMoved = false;
-    let touchLastX = 0;
-    let touchLastY = 0;
-    let pinchStartDist = 1;
-    let pinchStartZoom = cam.zoom;
+      map.on("mouseenter", "places-points", () => {
+        map.getCanvas().style.cursor = "pointer";
+      });
 
-    const getTouchDist = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
-    const getTouchMid = (t1, t2, rect) => ({
-      x: (t1.clientX + t2.clientX) / 2 - rect.left,
-      y: (t1.clientY + t2.clientY) / 2 - rect.top
-    });
+      map.on("mouseleave", "places-points", () => {
+        map.getCanvas().style.cursor = "";
+      });
 
-    canvas.addEventListener("touchstart", (e) => {
-      e.preventDefault();
-      if (e.touches.length === 1) {
-        touchMode = "pan";
-        touchMoved = false;
-        touchLastX = e.touches[0].clientX;
-        touchLastY = e.touches[0].clientY;
-      } else if (e.touches.length >= 2) {
-        touchMode = "pinch";
-        touchMoved = true;
-        pinchStartDist = Math.max(10, getTouchDist(e.touches[0], e.touches[1]));
-        pinchStartZoom = cam.zoom;
-      }
-    }, { passive: false });
+      map.on("click", "places-points", (e) => {
+        const feat = e.features?.[0];
+        if (!feat) return;
 
-    canvas.addEventListener("touchmove", (e) => {
-      e.preventDefault();
-      if (e.touches.length === 1 && touchMode === "pan") {
-        const dx = e.touches[0].clientX - touchLastX;
-        const dy = e.touches[0].clientY - touchLastY;
-        if (Math.hypot(dx, dy) > 4) touchMoved = true;
-        touchLastX = e.touches[0].clientX;
-        touchLastY = e.touches[0].clientY;
-
-        const scale = getScaleFromZ4();
-        cam.worldX4 -= dx / scale;
-        cam.worldY4 -= dy / scale;
-        clampCamera();
-        closePopup();
-        cam.dirty = true;
-      } else if (e.touches.length >= 2) {
-        touchMode = "pinch";
-        const dist = Math.max(10, getTouchDist(e.touches[0], e.touches[1]));
-        const rect = canvas.getBoundingClientRect();
-        const mid = getTouchMid(e.touches[0], e.touches[1], rect);
-        const zoomDelta = Math.log2(dist / pinchStartDist);
-        setContinuousZoomAtPoint(pinchStartZoom + zoomDelta, mid.x, mid.y);
-      }
-    }, { passive: false });
-
-    canvas.addEventListener("touchend", (e) => {
-      e.preventDefault();
-      if (e.touches.length === 0) {
-        if (touchMode === "pan" && !touchMoved && e.changedTouches.length > 0) {
-          const rect = canvas.getBoundingClientRect();
-          const px = e.changedTouches[0].clientX - rect.left;
-          const py = e.changedTouches[0].clientY - rect.top;
-          const hit = renderedClusters.find((c) => Math.hypot(c.sx - px, c.sy - py) <= 13);
-          if (hit) {
-            openPopupForCluster(hit, hit.sx, hit.sy);
-          } else {
-            closePopup();
-          }
-        }
-        touchMode = null;
-      } else if (e.touches.length === 1) {
-        touchMode = "pan";
-        touchMoved = true;
-        touchLastX = e.touches[0].clientX;
-        touchLastY = e.touches[0].clientY;
-      }
-    }, { passive: false });
-
-    canvas.addEventListener("wheel", (e) => {
-      e.preventDefault();
-      const rect = canvas.getBoundingClientRect();
-      const px = e.clientX - rect.left;
-      const py = e.clientY - rect.top;
-      const step = e.deltaY < 0 ? 0.25 : -0.25;
-      setContinuousZoomAtPoint(cam.zoom + step, px, py);
-    }, { passive: false });
-
-    window.addEventListener("resize", () => {
-      resizeViewport();
-      closePopup();
-    });
-
-    const renderFrame = () => {
-      if (cam.dirty) {
-        cam.dirty = false;
-        gl.clearColor(0.118, 0.161, 0.231, 1.0); // #1e293b
-        gl.clear(gl.COLOR_BUFFER_BIT);
-
-        if (textureReady && texSource) {
-          const scale = getScaleFromZ4();
-          const visW4 = cam.viewW / scale;
-          const visH4 = cam.viewH / scale;
-
-          const u0 = cam.worldX4 / WORLD_W4;
-          const u1 = (cam.worldX4 + visW4) / WORLD_W4;
-          const v0 = cam.worldY4 / WORLD_H4;
-          const v1 = (cam.worldY4 + visH4) / WORLD_H4;
-
-          const vertices = new Float32Array([
-            0, 0,
-            cam.viewW, 0,
-            0, cam.viewH,
-            0, cam.viewH,
-            cam.viewW, 0,
-            cam.viewW, cam.viewH
-          ]);
-
-          const texCoords = new Float32Array([
-            u0, v0,
-            u1, v0,
-            u0, v1,
-            u0, v1,
-            u1, v0,
-            u1, v1
-          ]);
-
-          gl.uniform2f(uResLoc, cam.viewW, cam.viewH);
-          gl.activeTexture(gl.TEXTURE0);
-          gl.bindTexture(gl.TEXTURE_2D, mapTexture);
-          gl.uniform1i(uTexLoc, 0);
-
-          gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.DYNAMIC_DRAW);
-          gl.enableVertexAttribArray(aPosLoc);
-          gl.vertexAttribPointer(aPosLoc, 2, gl.FLOAT, false, 0, 0);
-
-          gl.bindBuffer(gl.ARRAY_BUFFER, texBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, texCoords, gl.DYNAMIC_DRAW);
-          gl.enableVertexAttribArray(aTexLoc);
-          gl.vertexAttribPointer(aTexLoc, 2, gl.FLOAT, false, 0, 0);
-
-          gl.drawArrays(gl.TRIANGLES, 0, 6);
+        const coords = feat.geometry.coordinates.slice();
+        const placeName = feat.properties?.name || feat.properties?.id || "Place";
+        let pages = [];
+        try {
+          pages = JSON.parse(feat.properties?.pagesJson || "[]");
+        } catch (_) {
+          pages = [];
         }
 
-        renderedClusters = assimilateMarkers();
-        drawMarkersOverlay(renderedClusters);
-        updateZoomButtons();
-        setMetricsText(
-          `WebGL map | z=${cam.zoom.toFixed(2)} | clusters=${renderedClusters.length}` +
-          ` | first ready: ${tFirstReady !== null ? `${tFirstReady} ms` : "loading"}` +
-          (tileErrors ? ` | tile errors: ${tileErrors}` : "")
-        );
-      }
+        const rowsHtml = pages.length
+          ? pages
+              .map((p) => {
+                const thumbHtml = p.thumb
+                  ? `<a href="${escapeHtml(p.url)}" style="display:inline-flex;flex:0 0 auto;"><img src="${escapeHtml(p.thumb)}" alt="${escapeHtml(p.title || placeName)}" width="60" height="60" loading="lazy" style="width:60px;height:60px;object-fit:cover;border-radius:4px;display:block;" /></a>`
+                  : "";
+                return `<div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.4rem;">${thumbHtml}<a href="${escapeHtml(p.url)}">${escapeHtml(p.title)}</a></div>`;
+              })
+              .join("")
+          : `<div>${escapeHtml(placeName)}</div>`;
 
-      requestAnimationFrame(renderFrame);
-    };
+        new maplibregl.Popup({ maxWidth: "300px" })
+          .setLngLat(coords)
+          .setHTML(`<div style="color:#111827;max-height:240px;overflow-y:auto;">${rowsHtml}</div>`)
+          .addTo(map);
+      });
 
-    requestAnimationFrame(renderFrame);
+      updateZoomButtons();
+      updateMetrics();
+    });
+
+    map.on("moveend", () => {
+      updateZoomButtons();
+      updateMetrics();
+    });
   })();
 </script>
