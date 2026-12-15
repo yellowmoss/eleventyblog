@@ -1,23 +1,3 @@
-<div id="places-map-wrap" style="position: relative; height: 460px; margin-bottom: 1.75rem; background: #1e293b; overflow: hidden; border-radius: 6px;">
-  <div id="places-map" tabindex="0" role="region" aria-label="Interactive world places map" style="width: 100%; height: 100%; outline: none;"></div>
-  <div style="position: absolute; top: 0.65rem; right: 0.65rem; z-index: 10; display: flex; flex-direction: column; gap: 0.35rem;">
-    <button id="places-zoom-in" type="button" aria-label="Zoom in one level" style="width: 38px; height: 38px; border: 1px solid rgba(17, 24, 39, 0.25); border-radius: 6px; background: #ffffff; color: #111827; font-size: 1.25rem; font-weight: 700; line-height: 1; cursor: pointer; touch-action: manipulation;">+</button>
-    <button id="places-zoom-out" type="button" aria-label="Zoom out one level" style="width: 38px; height: 38px; border: 1px solid rgba(17, 24, 39, 0.25); border-radius: 6px; background: #ffffff; color: #111827; font-size: 1.25rem; font-weight: 700; line-height: 1; cursor: pointer; touch-action: manipulation;">&minus;</button>
-  </div>
-</div>
-
-<div id="places-map-metrics" style="font-size: 0.8rem; opacity: 0.92; margin-top: -1rem; margin-bottom: 1.5rem; font-family: monospace; white-space: pre-wrap; word-break: break-word; background: rgba(15, 23, 42, 0.05); padding: 0.65rem 0.75rem; border-radius: 6px;"></div>
-
-<section class="places-lat-index" aria-labelledby="places-lat-heading">
-  <h2 id="places-lat-heading">Places north to south</h2>
-  <div id="places-lat-links" class="places-lat-links"></div>
-</section>
-
-<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
-<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-
-
-
 <script>
   (() => {
     const TILE_URL = "/tiles/{z}/{x}/{y}.png";
@@ -25,12 +5,9 @@
     const MIN_ZOOM = 1;
     const MAX_ZOOM = 5;
     const INITIAL_ZOOM = 2;
-    
-    //const CLUSTER_RADIUS = 50;
-    //const CLUSTER_MAX_ZOOM = 4;
+
     const MARKER_RADIUS = 9;
     const MARKER_STROKE = 2;
-    // Diameter is (7 + 2) * 2 = 18px; ~20px merges only touching/overlapping dots
     const CLUSTER_RADIUS = (MARKER_RADIUS + MARKER_STROKE) * 2 + 2;
     const CLUSTER_MAX_ZOOM = 4;
 
@@ -324,37 +301,16 @@
       });
 
       map.addLayer({
-        id: "places-cluster-count",
-        type: "symbol",
-        source: "places",
-        filter: ["has", "point_count"],
-        layout: {
-          "text-field": "{point_count_abbreviated}",
-          "text-size": 12
-        },
-        paint: {
-          "text-color": "#ffffff"
-        }
-      });
-
-
-
-
-
-
-      map.addLayer({
         id: "places-unclustered",
         type: "circle",
         source: "places",
         filter: ["!", ["has", "point_count"]],
-
         paint: {
           "circle-radius": MARKER_RADIUS,
           "circle-color": "#E5853B",
           "circle-stroke-width": MARKER_STROKE,
           "circle-stroke-color": "#ffffff"
         }
-
       });
 
       for (const layerId of ["places-clusters", "places-unclustered"]) {
@@ -429,7 +385,3 @@
     renderMetrics();
   })();
 </script>
-
-
-
-
