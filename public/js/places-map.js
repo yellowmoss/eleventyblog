@@ -8,7 +8,7 @@
   const COMPACT_THUMB_LIMIT = 3;
 
   // Single dot radius is 7px (14px diameter); 16px clusters only when markers crowd/overlap.
-  const DOT_RADIUS = 7;
+  const DOT_RADIUS = 8;
   const CLUSTER_RADIUS = 16;
   const CLUSTER_MIN_POINTS = 2;
   const CLUSTER_MAX_ZOOM = MAX_ZOOM;
