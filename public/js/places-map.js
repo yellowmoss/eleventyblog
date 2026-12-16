@@ -144,11 +144,14 @@
       });
     }
   };
-
+  //
+  //
+  //
+  //
   const getClusterBadgeStyle = (count) => {
     if (count >= 25) return { bg: "#dc2626", size: 28, fontSize: 11 };
     if (count >= 10) return { bg: "#d97706", size: 24, fontSize: 11 };
-    return { bg: "#2563eb", size: 18, fontSize: 10 };
+    return { bg: "#2563eb", size: 22, fontSize: 11 };
   };
 
 
