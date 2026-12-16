@@ -2,8 +2,10 @@
   const TILE_URL = "/tiles/{z}/{x}/{y}.png";
   const TILE_SIZE = 512;
   const MIN_ZOOM = 1;
-  const MAX_ZOOM = 6;
+  const MAX_ZOOM = 5;
+  const POPUP_CLUSTER_ZOOM = 5;
   const INITIAL_ZOOM = 2;
+  const COMPACT_THUMB_LIMIT = 3;
 
   // Single dot radius is 7px (14px diameter); 16px clusters only when markers crowd/overlap.
   const DOT_RADIUS = 7;
@@ -117,6 +119,8 @@
   let watchRafId = null;
   const renderedClusterMarkers = new Map();
 
+  const clampInt = (z) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(z)));
+
   const clearActivePopup = () => {
     if (activePopup) {
       const p = activePopup;
@@ -173,16 +177,23 @@
     return el;
   };
 
-  const renderPageRows = (pages, fallbackLabel) => {
+  const renderPageRows = (pages, fallbackLabel, { showThumb = true, compact = false } = {}) => {
     if (!pages || !pages.length) {
       return `<div>${escapeHtml(fallbackLabel)}</div>`;
     }
     return pages
       .map((p) => {
-        const thumbHtml = p.thumb
-          ? `<a href="${escapeHtml(p.url)}" style="display:inline-flex;flex:0 0 auto;"><img src="${escapeHtml(p.thumb)}" alt="${escapeHtml(p.title || fallbackLabel)}" width="60" height="60" loading="lazy" style="width:60px;height:60px;object-fit:cover;border-radius:4px;display:block;" /></a>`
-          : "";
-        return `<div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.35rem;">${thumbHtml}<a href="${escapeHtml(p.url)}">${escapeHtml(p.title)}</a></div>`;
+        const label = p.title || fallbackLabel || "Page";
+        const thumbHtml =
+          showThumb && p.thumb
+            ? `<a href="${escapeHtml(p.url)}" style="display:inline-flex;flex:0 0 auto;"><img src="${escapeHtml(p.thumb)}" alt="${escapeHtml(label)}" width="60" height="60" loading="lazy" style="width:60px;height:60px;object-fit:cover;border-radius:4px;display:block;" /></a>`
+            : "";
+
+        if (compact) {
+          return `<div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:0.25rem;"><a href="${escapeHtml(p.url)}" title="${escapeHtml(label)}">${escapeHtml(label)}</a></div>`;
+        }
+
+        return `<div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.35rem;">${thumbHtml}<a href="${escapeHtml(p.url)}">${escapeHtml(label)}</a></div>`;
       })
       .join("");
   };
@@ -208,6 +219,77 @@
         resolve([]);
       }
     });
+
+  const zoomIntoCluster = (src, clusterId, coords) => {
+    clearActivePopup();
+    const currentZoom = clampInt(map.getZoom());
+    const fallbackZoom = clampInt(currentZoom + 1);
+
+    if (src && typeof src.getClusterExpansionZoom === "function" && !Number.isNaN(clusterId)) {
+      src.getClusterExpansionZoom(clusterId, (err, zoom) => {
+        if (err) {
+          map.easeTo({ center: coords, zoom: fallbackZoom });
+          return;
+        }
+        const targetZoom = clampInt(Math.max(currentZoom + 1, zoom));
+        map.easeTo({ center: coords, zoom: targetZoom });
+      });
+    } else {
+      map.easeTo({ center: coords, zoom: fallbackZoom });
+    }
+  };
+
+  const openClusterPopup = async (src, clusterId, coords, pointCount) => {
+    const limit = Math.max(25, Number(pointCount) || 25);
+    const leaves = await fetchClusterLeavesSafe(src, clusterId, limit);
+
+    if (!leaves.length) {
+      zoomIntoCluster(src, clusterId, coords);
+      return;
+    }
+
+    const leafItems = leaves.map((leaf) => {
+      const placeName = leaf.properties?.name || "Place";
+      let leafPages = [];
+      try {
+        leafPages = JSON.parse(leaf.properties?.pagesJson || "[]");
+      } catch (_) {}
+      return { placeName, leafPages };
+    });
+
+    const totalPages = leafItems.reduce(
+      (sum, item) => sum + (item.leafPages.length ? item.leafPages.length : 1),
+      0
+    );
+    const compactMode = totalPages > COMPACT_THUMB_LIMIT;
+
+    const rowsHtml = leafItems
+      .map(({ placeName, leafPages }) => {
+        const pagesHtml = renderPageRows(leafPages, placeName, {
+          showThumb: !compactMode,
+          compact: compactMode
+        });
+        if (compactMode) {
+          return `<div style="margin-bottom:0.35rem;"><div style="font-weight:700;font-size:0.8rem;margin-bottom:0.15rem;">${escapeHtml(placeName)}</div>${pagesHtml}</div>`;
+        }
+        return `<div style="margin-bottom:0.45rem;padding-bottom:0.3rem;border-bottom:1px solid rgba(17,24,39,0.12);"><div style="font-weight:700;font-size:0.85rem;margin-bottom:0.2rem;">${escapeHtml(placeName)}</div>${pagesHtml}</div>`;
+      })
+      .join("");
+
+    const popup = new maplibregl.Popup({ maxWidth: "280px" })
+      .setLngLat(coords)
+      .setHTML(
+        `<div style="color:#111827;max-height:220px;overflow-y:auto;">${rowsHtml}</div>`
+      )
+      .addTo(map);
+
+    setTrackedPopup(popup, {
+      kind: "cluster",
+      key: `${Number(coords[0]).toFixed(5)},${Number(coords[1]).toFixed(5)}:${pointCount}`,
+      coords,
+      pointCount
+    });
+  };
 
   const isSingleMarkerStillSeparate = (coords) => {
     if (!map.getLayer("places-dots")) return false;
@@ -289,61 +371,14 @@
             const currentCoords = entry.marker.getLngLat().toArray();
             const currentCount = entry.pointCount;
             const currentId = entry.clusterId;
+            const currentZoom = clampInt(map.getZoom());
 
-            const leaves = await fetchClusterLeavesSafe(
-              src,
-              currentId,
-              Math.max(25, currentCount || 25)
-            );
-            const rowsHtml = leaves.length
-              ? leaves
-                  .map((leaf) => {
-                    const placeName = leaf.properties?.name || "Place";
-                    let leafPages = [];
-                    try {
-                      leafPages = JSON.parse(leaf.properties?.pagesJson || "[]");
-                    } catch (_) {}
-                    const headerHtml = `<div style="font-weight:700;font-size:0.85rem;margin-bottom:0.2rem;">${escapeHtml(placeName)}</div>`;
-                    return `<div style="margin-bottom:0.5rem;padding-bottom:0.35rem;border-bottom:1px solid rgba(17,24,39,0.12);">${headerHtml}${renderPageRows(leafPages, placeName)}</div>`;
-                  })
-                  .join("")
-              : `<div style="font-size:0.82rem;margin-bottom:0.4rem;">${escapeHtml(String(currentCount || "Multiple"))} places grouped here.</div>`;
+            if (currentZoom < POPUP_CLUSTER_ZOOM) {
+              zoomIntoCluster(src, currentId, currentCoords);
+              return;
+            }
 
-            const popup = new maplibregl.Popup({ maxWidth: "300px" })
-              .setLngLat(currentCoords)
-              .setHTML(
-                `<div style="color:#111827;max-height:240px;overflow-y:auto;">` +
-                  `<div style="font-weight:700;margin-bottom:0.4rem;">${escapeHtml(String(currentCount))} places in cluster</div>` +
-                  `${rowsHtml}` +
-                  `<button type="button" class="places-cluster-zoom-btn" style="margin-top:0.25rem;padding:0.25rem 0.55rem;border:1px solid rgba(17,24,39,0.25);border-radius:4px;background:#f3f4f6;color:#111827;font-size:0.78rem;font-weight:600;cursor:pointer;">Zoom into cluster</button>` +
-                `</div>`
-              )
-              .addTo(map);
-
-            setTrackedPopup(popup, {
-              kind: "cluster",
-              key: entry.key,
-              coords: currentCoords,
-              pointCount: currentCount
-            });
-
-            const zoomBtn = popup.getElement()?.querySelector(".places-cluster-zoom-btn");
-            zoomBtn?.addEventListener("click", (btnEvt) => {
-              btnEvt.stopPropagation();
-              clearActivePopup();
-              if (src && typeof src.getClusterExpansionZoom === "function" && !Number.isNaN(currentId)) {
-                src.getClusterExpansionZoom(currentId, (err, zoom) => {
-                  if (err) {
-                    stepZoom(1);
-                    return;
-                  }
-                  const nextZoom = clampInt(Math.max(Math.round(map.getZoom()) + 1, zoom));
-                  map.easeTo({ center: currentCoords, zoom: nextZoom });
-                });
-              } else {
-                stepZoom(1);
-              }
-            });
+            await openClusterPopup(src, currentId, currentCoords, currentCount);
           });
         }
 
@@ -397,8 +432,6 @@
       properties: { name: m.name, pagesJson: JSON.stringify(m.pages) }
     }))
   };
-
-  const clampInt = (z) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(z)));
 
   const updateZoomButtons = () => {
     const z = clampInt(map.getZoom());
