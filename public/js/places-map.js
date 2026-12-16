@@ -146,10 +146,11 @@
   };
 
   const getClusterBadgeStyle = (count) => {
-    if (count >= 25) return { bg: "#dc2626", size: 38, fontSize: 13 };
-    if (count >= 10) return { bg: "#d97706", size: 34, fontSize: 12 };
-    return { bg: "#2563eb", size: 28, fontSize: 12 };
+    if (count >= 25) return { bg: "#dc2626", size: 28, fontSize: 11 };
+    if (count >= 10) return { bg: "#d97706", size: 24, fontSize: 11 };
+    return { bg: "#2563eb", size: 18, fontSize: 10 };
   };
+
 
   const buildClusterElement = (count, label) => {
     const style = getClusterBadgeStyle(count);
