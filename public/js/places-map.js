@@ -3,13 +3,12 @@
   const TILE_SIZE = 512;
   const MIN_ZOOM = 1;
   const MAX_ZOOM = 5;
-  const POPUP_CLUSTER_ZOOM = 5;
   const INITIAL_ZOOM = 2;
   const COMPACT_THUMB_LIMIT = 3;
 
   // Single dot radius is 7px (14px diameter); 16px clusters only when markers crowd/overlap.
   const DOT_RADIUS = 8;
-  const CLUSTER_RADIUS = 16;
+  const CLUSTER_RADIUS = 12;
   const CLUSTER_MIN_POINTS = 2;
   const CLUSTER_MAX_ZOOM = MAX_ZOOM;
 
@@ -243,11 +242,6 @@
     const limit = Math.max(25, Number(pointCount) || 25);
     const leaves = await fetchClusterLeavesSafe(src, clusterId, limit);
 
-    if (!leaves.length) {
-      zoomIntoCluster(src, clusterId, coords);
-      return;
-    }
-
     const leafItems = leaves.map((leaf) => {
       const placeName = leaf.properties?.name || "Place";
       let leafPages = [];
@@ -263,23 +257,30 @@
     );
     const compactMode = totalPages > COMPACT_THUMB_LIMIT;
 
-    const rowsHtml = leafItems
-      .map(({ placeName, leafPages }) => {
-        const pagesHtml = renderPageRows(leafPages, placeName, {
-          showThumb: !compactMode,
-          compact: compactMode
-        });
-        if (compactMode) {
-          return `<div style="margin-bottom:0.35rem;"><div style="font-weight:700;font-size:0.8rem;margin-bottom:0.15rem;">${escapeHtml(placeName)}</div>${pagesHtml}</div>`;
-        }
-        return `<div style="margin-bottom:0.45rem;padding-bottom:0.3rem;border-bottom:1px solid rgba(17,24,39,0.12);"><div style="font-weight:700;font-size:0.85rem;margin-bottom:0.2rem;">${escapeHtml(placeName)}</div>${pagesHtml}</div>`;
-      })
-      .join("");
+    const rowsHtml = leafItems.length
+      ? leafItems
+          .map(({ placeName, leafPages }) => {
+            const pagesHtml = renderPageRows(leafPages, placeName, {
+              showThumb: !compactMode,
+              compact: compactMode
+            });
+            if (compactMode) {
+              return `<div style="margin-bottom:0.35rem;"><div style="font-weight:700;font-size:0.8rem;margin-bottom:0.15rem;">${escapeHtml(placeName)}</div>${pagesHtml}</div>`;
+            }
+            return `<div style="margin-bottom:0.45rem;padding-bottom:0.3rem;border-bottom:1px solid rgba(17,24,39,0.12);"><div style="font-weight:700;font-size:0.85rem;margin-bottom:0.2rem;">${escapeHtml(placeName)}</div>${pagesHtml}</div>`;
+          })
+          .join("")
+      : `<div style="font-size:0.82rem;margin-bottom:0.35rem;">${escapeHtml(String(pointCount || "Multiple"))} places in cluster.</div>`;
+
+    const canZoomFurther = clampInt(map.getZoom()) < MAX_ZOOM;
+    const zoomBtnHtml = canZoomFurther
+      ? `<button type="button" class="places-cluster-zoom-btn" style="margin-top:0.25rem;padding:0.25rem 0.5rem;border:1px solid rgba(17,24,39,0.25);border-radius:4px;background:#f3f4f6;color:#111827;font-size:0.76rem;font-weight:600;cursor:pointer;">Zoom in</button>`
+      : "";
 
     const popup = new maplibregl.Popup({ maxWidth: "280px" })
       .setLngLat(coords)
       .setHTML(
-        `<div style="color:#111827;max-height:220px;overflow-y:auto;">${rowsHtml}</div>`
+        `<div style="color:#111827;max-height:220px;overflow-y:auto;">${rowsHtml}${zoomBtnHtml}</div>`
       )
       .addTo(map);
 
@@ -288,6 +289,12 @@
       key: `${Number(coords[0]).toFixed(5)},${Number(coords[1]).toFixed(5)}:${pointCount}`,
       coords,
       pointCount
+    });
+
+    const zoomBtn = popup.getElement()?.querySelector(".places-cluster-zoom-btn");
+    zoomBtn?.addEventListener("click", (btnEvt) => {
+      btnEvt.stopPropagation();
+      zoomIntoCluster(src, clusterId, coords);
     });
   };
 
@@ -371,13 +378,6 @@
             const currentCoords = entry.marker.getLngLat().toArray();
             const currentCount = entry.pointCount;
             const currentId = entry.clusterId;
-            const currentZoom = clampInt(map.getZoom());
-
-            if (currentZoom < POPUP_CLUSTER_ZOOM) {
-              zoomIntoCluster(src, currentId, currentCoords);
-              return;
-            }
-
             await openClusterPopup(src, currentId, currentCoords, currentCount);
           });
         }
